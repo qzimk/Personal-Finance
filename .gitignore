@@ -1,0 +1,23 @@
+# 依赖与构建产物
+node_modules/
+dist/
+
+# Tauri 的构建树：cargo 与 gradle 各自托管，14 GB 量级，绝不入库
+src-tauri/target/
+src-tauri/gen/
+
+# 收拢后的安装物（npm run artifacts 产出，从上面两处复制而来）
+artifacts/
+
+# 无头验证跑出来的截图等临时输出
+tests/tools/out/
+
+# 账本与看板偏好：里面是账单原文，不进版本库（测试各自用临时目录，不依赖这里）
+data/
+.ledger-backup-*/
+
+# 编辑器与系统杂项
+*.log
+.DS_Store
+Thumbs.db
+.workbuddy/

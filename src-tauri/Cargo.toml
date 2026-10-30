@@ -1,0 +1,33 @@
+[package]
+name = "personal-finance"
+version = "1.2.0"
+description = "个人记账财报看板（桌面端）"
+edition = "2021"
+
+# Rust 代码放在 lib 目标里：桌面端由 main.rs 的二进制调用，Android/iOS 由生成的移动端工程
+# 加载 cdylib/staticlib 并通过 mobile_entry_point 导出的符号进入同一个 run()。
+# 只留 [[bin]] 的话，cargo-ndk 产不出 .so，APK 里就没有 Rust 运行时。
+[lib]
+name = "personal_finance_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "personal-finance"
+path = "src/main.rs"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

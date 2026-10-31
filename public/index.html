@@ -240,8 +240,8 @@
     <section class="card" id="settingsCard">
       <h2>导入账单</h2>
       <div id="fileImportControls">
-        <button id="btnImportFile" class="btn primary block" disabled>选择账单文件…</button>
-        <input id="billFileInput" type="file" accept=".csv,.tsv,.xlsx,.xls,.xlsm,.ods,.ofx,.qfx,.xml,.pdf,.zip,.rar" hidden>
+        <button id="btnImportFile" class="btn primary block" disabled>选择账单文件或照片…</button>
+        <input id="billFileInput" type="file" accept=".csv,.tsv,.xlsx,.xls,.xlsm,.ods,.ofx,.qfx,.xml,.pdf,.zip,.rar,.jpg,.jpeg,.png" hidden>
       </div>
       <p id="importCapabilityHint" class="muted scan-summary" aria-live="polite"></p>
       <fieldset id="folderImportControls" class="folder-import" disabled aria-describedby="importCapabilityHint">
@@ -277,7 +277,7 @@
       <div id="opsList" class="ops-list"></div>
       <p class="muted rule-hint" id="hintOps" hidden>每次批量修改 / 批量隐藏存为一个操作组，记录改动前的原值；撤销按组回滚，不影响其后发生的其它操作。</p>
     </section>
-    <p class="muted" id="appVersion">版本 1.2.0 · OCR 版：扫描版账单由本机视觉通道识别，账单内容不出这台设备。</p>
+    <p class="muted" id="appVersion">版本 1.2.1 · OCR 版：扫描版账单与手机照片由本机视觉通道识别，账单内容不出这台设备。</p>
     <div class="modal-actions">
       <button id="btnSettingsClose" class="btn">关闭</button>
     </div>

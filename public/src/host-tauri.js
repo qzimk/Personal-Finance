@@ -8,7 +8,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { readDir, readFile, writeTextFile, readTextFile, exists, mkdir, rename, stat } from '@tauri-apps/plugin-fs';
 import { appDataDir, join, basename } from '@tauri-apps/api/path';
 import { VENDOR } from '../../core/vendor-assets.js';
-import { setUnrarWasm, setCMapUrl, SCAN_EXTS, MAX_FILE_SIZE } from '../../core/scan.js';
+import { setUnrarWasm, setCMapUrl, IMPORT_EXTS, MAX_FILE_SIZE } from '../../core/scan.js';
 import { installOcrEngine } from './host-ocr.js';
 import { walkFiles as walk } from '../../core/walk.js';
 
@@ -115,9 +115,11 @@ export async function tauriHost() {
       return typeof p === 'string' ? p : null;
     },
     async pickFile() {
+      // 过滤器读内核的 IMPORT_EXTS（比目录扫描宽一档，含手机照片），两端必须是同一份名单——
+      // 对话框里能选中、内核却说「不支持的账单文件格式」是最难查的那种错
       const chosen = await open({
-        directory: false, multiple: false, title: '选择账单文件',
-        filters: [{ name: '账单与压缩包', extensions: SCAN_EXTS.map(ext => ext.slice(1)) }],
+        directory: false, multiple: false, title: '选择账单文件或照片',
+        filters: [{ name: '账单、压缩包与照片', extensions: IMPORT_EXTS.map(ext => ext.slice(1)) }],
       });
       if (typeof chosen !== 'string') return null;
       const name = await basename(chosen);

@@ -131,6 +131,11 @@ const hold = async sel => {
   return true;
 };
 
+// tesseract 的 worker 会把旧版参数名（LSTM 引擎里根本没有这些键）按 console.error 抛出来，
+// 那是引擎厂商的噪音、不是页面的错：数量照实打出来给人看，除此之外一条都不许多。
+// OCR 一节和照片一节用的是同一个引擎，判据也只能有一份。
+const paramNoise = /^Warning: Parameter not found:/;
+
 // 走真实控件记一笔：打开表单 → 填 → 点保存 → 等窗口自己收起（保存失败会留在原地弹 toast）
 const addEntry = async (n) => {
   await tap('#btnAddEntry');
@@ -474,7 +479,6 @@ if (!fs.existsSync(scanPdf)) {
   check('OCR 期间进度条真的亮过并报了页码', prog.seen > 0 && /OCR 第 \d+\/\d+ 页/.test(prog.text), prog);
   // tesseract 的 worker 会把旧版参数名（LSTM 引擎里根本没有这些键）按 console.error 抛出来，
   // 那是引擎厂商的噪音、不是页面的错：数量照实打出来给人看，除此之外一条都不许多
-  const paramNoise = /^Warning: Parameter not found:/;
   const allErr = b.events.slice(evMark)
     .filter(e => e.method === 'Log.entryAdded' && e.params.entry.level === 'error')
     .map(e => e.params.entry.text.slice(0, 200));
@@ -551,7 +555,67 @@ if (!fs.existsSync(scanPdf)) {
   check('人的决定按 rawId 另存一层', /"reviews":\{[^}]*confirmed/.test(disk), (disk.match(/"reviews":\{[^}]*\}/) || [''])[0].slice(0, 120));
 }
 
-// ---------- 7) 收尾：设备回到默认视口，仓库账本基线没被碰 ----------
+// ---------- 7) 手机照片：横躺的 EXIF 竖图在 WebView 里要被转回来才读得出 ----------
+// 与扫描件一节的分工：那边验 pdf.js + canvas 的 OCR 管线，这边验照片通道独有的一段——
+// host-ocr 的解码器依赖 createImageBitmap 的 EXIF 方向修正，照片横躺/竖躺只有装到设备上才验得了。
+// 夹具是同一张账单表竖放后手工带上 Orientation=6（tests/tools/make-exif-photo.mjs 生成时已在桌面浏览器自验过）；
+// 方向错了 OCR 就读不出可用的行，所以「队列多出 4 笔」本身就是 EXIF 被尊重的证据。
+const exifPhoto = path.join(ROOT, 'tests', 'fixtures', 'bill-photo-exif.jpg');
+if (!fs.existsSync(exifPhoto)) {
+  check('仓库里有 EXIF 照片夹具', false, exifPhoto);
+} else {
+  await setViewport(b, 390, 844);
+  b.close();
+  execFileSync(ADB, ['-s', serial, 'push', exifPhoto, '/data/local/tmp/bill-photo-exif.jpg'], { encoding: 'utf8' });
+  shell(serial, 'chmod 644 /data/local/tmp/bill-photo-exif.jpg');
+  shell(serial, `run-as ${PKG} sh -c 'cp /data/local/tmp/bill-photo-exif.jpg bill-photo-exif.jpg'`);
+  b = await attach();
+  const qBefore = await b.eval(() => +document.querySelector('#reviewPendingCount').textContent);
+  await b.eval(() => {
+    document.querySelectorAll('.toast').forEach(t => t.remove());
+    window.__img = { seen: 0, text: '' };
+    const box = document.querySelector('#ocrProgress');
+    new MutationObserver(() => {
+      if (box.classList.contains('hidden')) return;
+      window.__img.seen++;
+      const t = (document.querySelector('#ocrProgressText') || {}).textContent || '';
+      if (t) window.__img.text = t;
+    }).observe(box, { attributes: true, attributeFilter: ['class'] });
+    return true;
+  });
+  const evMark2 = b.events.length;
+  const { root } = await b.send('DOM.getDocument');
+  const { nodeId } = await b.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#billFileInput' });
+  await b.send('DOM.setFileInputFiles', { nodeId, files: [`/data/data/${PKG}/bill-photo-exif.jpg`] });
+  const receipt = await b.waitFor(
+    () => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') || false, 240000, 1000
+  ).catch(() => '');
+  say('照片导入回执', String(receipt).slice(0, 260));
+  check('EXIF 竖图在设备上导入完成', /导入完成/.test(String(receipt)) && /笔待复核/.test(String(receipt)), receipt);
+  check('没把照片判成失败或未识别', !/解析失败|不支持的账单|未识别|读不出来/.test(String(receipt)), receipt);
+  const prog = await b.eval(() => window.__img);
+  check('照片的进度说法是「识别照片」，不假装有页码',
+    prog.seen > 0 && /OCR 识别照片/.test(prog.text) && !/第 \d+\/\d+ 页/.test(prog.text), prog);
+  const q2 = await b.eval(() => ({
+    count: +document.querySelector('#reviewPendingCount').textContent,
+    tip: (document.querySelector('.badge.review') || {}).title || '',
+  }));
+  check('照片读出 4 笔进队列', q2.count === qBefore + 4, { before: qBefore, got: q2.count });
+  check('行级角标说清视觉通道来源', /视觉通道|余额链/.test(q2.tip), q2);
+  screencap(serial, path.join(OUT, 'android-photo-queue.png'));
+  const disk2 = tryShell(serial, `run-as ${PKG} cat ${rel}`);
+  check('沙盒账本里躺着 image-ocr 的原始行与待复核标记',
+    /"channel":"image-ocr"/.test(disk2) && /"reviewState":"pending"/.test(disk2), (disk2.match(/"channel":"image-ocr"/g) || []).length);
+  const imgErr = b.events.slice(evMark2)
+    .filter(e => e.method === 'Log.entryAdded' && e.params.entry.level === 'error')
+    .map(e => e.params.entry.text.slice(0, 200))
+    .filter(l => !paramNoise.test(l));
+  say('照片期间日志', JSON.stringify({ 页面报错: imgErr }));
+  check('照片通道全程没有页面级报错', imgErr.length === 0, imgErr);
+  check('照片之后没有原生崩溃', fatalLines(serial).length === 0, fatalLines(serial).slice(0, 3));
+}
+
+// ---------- 8) 收尾：设备回到默认视口，仓库账本基线没被碰 ----------
 b.close();
 shell(serial, 'wm size reset');
 shell(serial, 'wm density reset');
@@ -566,4 +630,4 @@ if (fail.length) {
   for (const f of fail) console.error('  FAIL ' + f);
   process.exit(1);
 }
-say('\n✓ 安卓端回归通过：打包资产冷启动无崩溃、记一笔落进沙盒、五档视口与桌面共用同一批探针全绿、长按与明细窗口在触屏上成立、扫描件 PDF 在 WebView 里出得来待复核队列且冷启动仍记得确认。');
+say('\n✓ 安卓端回归通过：打包资产冷启动无崩溃、记一笔落进沙盒、五档视口与桌面共用同一批探针全绿、长按与明细窗口在触屏上成立、扫描件 PDF 与 EXIF 竖放的手机照片都在 WebView 里出得来待复核队列且冷启动仍记得确认。');

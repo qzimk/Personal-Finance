@@ -10,15 +10,23 @@ import { detectHeader, rowsToTransactions, decodeText } from './normalize.js';
 import { parseOfx } from './ofx.js';
 import { parseXmlStatement } from './xmlstmt.js';
 import { parsePdf, setCMapUrl } from './pdf.js';
+import { parseImage } from './image.js';
+import { abortError } from './ocr.js';
 
 const SHEET_EXTS = ['.xlsx', '.xls', '.csv', '.tsv', '.xlsm', '.ods'];
 const OFX_EXTS = ['.ofx', '.qfx'];
 const XML_EXTS = ['.xml'];
 const PDF_EXTS = ['.pdf'];
+// 手机照片：只有「选一个文件导入」这条入口收，目录扫描与压缩包展开都不收——
+// 一沓照片混在账单目录里会让每次重扫都跑一遍 OCR，而扫描本身是随手就按的按钮
+const IMAGE_EXTS = ['.jpg', '.jpeg', '.png'];
 const DATA_EXTS = [...SHEET_EXTS, ...OFX_EXTS, ...XML_EXTS, ...PDF_EXTS];
 const ARCHIVE_EXTS = ['.zip', '.rar'];
-// 交给宿主的采集白名单：数据文件与压缩包都收，其余（图片、票据 pdf 之外的杂物）不读
+// 交给宿主的采集白名单：数据文件与压缩包都收，其余（图片、票据 pdf 之外的杂物）不读。
+// 照片走的是比这一档更宽的 IMPORT_EXTS，只在单文件导入入口生效
 const SCAN_EXTS = [...DATA_EXTS, ...ARCHIVE_EXTS];
+// 单文件导入的白名单：比对照片宽一档，宿主的两处过滤器都读它（原生对话框 filters 与 input accept）
+const IMPORT_EXTS = [...SCAN_EXTS, ...IMAGE_EXTS];
 const MAX_FILE_SIZE = 200 * 1024 * 1024;
 const MAX_DEPTH = 4;
 
@@ -85,7 +93,7 @@ async function extractFromBuffer(buffer, relName, out, errors, depth) {
   }
 }
 
-// 解析一个文件；ctx.ocr 携带进度回调与取消信号，供 PDF 视觉通道逐页上报/中止
+// 解析一个文件；ctx.ocr 携带进度回调与取消信号，供 PDF 与照片的视觉通道上报/中止
 async function parseFile(name, buffer, errors, key, ctx) {
   const ext = extOf(name);
   try {
@@ -95,6 +103,13 @@ async function parseFile(name, buffer, errors, key, ctx) {
       const { rows, report } = await parsePdf(buffer, name, key, ctx);
       if (!rows.length && report.status !== 'needs-ocr') {
         errors.push({ file: name, error: `PDF ${report.notes.join('；') || '未识别到交易记录'}` });
+      }
+      return { rows, report };
+    }
+    if (IMAGE_EXTS.includes(ext)) {
+      const { rows, report } = await parseImage(buffer, name, key, ctx);
+      if (!rows.length && report.status !== 'needs-ocr') {
+        errors.push({ file: name, error: `照片 ${report.notes.join('；') || '未识别到交易记录'}` });
       }
       return { rows, report };
     }
@@ -134,21 +149,17 @@ function parseSpreadsheet(name, buffer, errors, key) {
 // 非 Error 的 reject（如 wasm、Tauri IPC）取不到 message，整包 JSON 落盘时键会被丢掉，所以统一走这里
 const why = e => String((e && e.message) || e || '未知错误');
 
-function abortError() {
-  const e = new Error('已取消');
-  e.name = 'AbortError';
-  return e;
-}
-
 // 已取得的字节 → 交易行。入口无关：目录扫描、压缩包展开、手机分享导入都汇到这条路径，
 // 因此同一份账单不管从哪儿进来，解析结果与 contentKey 都一致。
-// ctx.ocr：{ onProgress({ file, page, index, total }), signal }——视觉通道的进度与取消
+// 收哪些扩展名由入口决定（目录扫描走 SCAN_EXTS、单文件导入走 IMPORT_EXTS），这里只认字节。
+// ctx.ocr：{ onProgress({ file, page, index, total, kind }), signal }——视觉通道的进度与取消
 async function scanFiles(units, origin = '', ctx) {
   const errors = [];
   const files = [];
   for (const u of units) {
     const ext = extOf(u.name);
-    if (DATA_EXTS.includes(ext)) files.push({ name: u.name, buffer: toBytes(u.bytes) });
+    // 照片只可能从单文件导入走到这里（目录遍历按 SCAN_EXTS 过滤、压缩包展开不收图片）
+    if (DATA_EXTS.includes(ext) || IMAGE_EXTS.includes(ext)) files.push({ name: u.name, buffer: toBytes(u.bytes) });
     else if (ARCHIVE_EXTS.includes(ext)) await extractFromBuffer(u.bytes, u.name, files, errors, 1);
   }
   const allTxns = [];
@@ -159,7 +170,8 @@ async function scanFiles(units, origin = '', ctx) {
     // 都得到同一个 key，因而得到同一批 contentKey——重复导入只会被去重，不会被重复计数
     const key = hashBytes(f.buffer, 12);
     const { rows, report } = await parseFile(f.name, f.buffer, errors, key, ctx);
-    if (!rows.length && !SHEET_EXTS.includes(extOf(f.name)) && !PDF_EXTS.includes(extOf(f.name))) {
+    if (!rows.length && !SHEET_EXTS.includes(extOf(f.name)) && !PDF_EXTS.includes(extOf(f.name))
+      && !IMAGE_EXTS.includes(extOf(f.name))) {
       errors.push({ file: f.name, error: '未识别到交易记录（请检查 OFX/XML 结构）' });
     }
     if (report) reports.push({ ...report, folder: origin });
@@ -193,4 +205,4 @@ async function scanFolders(folders, host, ctx) {
   return { transactions: allTxns, files: fileCount, errors, reports };
 }
 
-export { scanFolders, scanFiles, parseSpreadsheet, parseFile, setUnrarWasm, setCMapUrl, SCAN_EXTS, MAX_FILE_SIZE };
+export { scanFolders, scanFiles, parseSpreadsheet, parseFile, setUnrarWasm, setCMapUrl, SCAN_EXTS, IMPORT_EXTS, MAX_FILE_SIZE };

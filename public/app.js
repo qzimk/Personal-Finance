@@ -557,8 +557,8 @@ function renderImportControls() {
   $('#btnBrowse').disabled = readonly || !caps.folderPick;
   $('#btnImportFile').disabled = readonly || !caps.filePick;
   $('#importCapabilityHint').textContent = readonly ? '当前账本只读，不能导入。'
-    : !caps.folderImport ? (caps.filePick ? '本端不支持文件夹导入，请选择单个账单文件；也可导入 ZIP / RAR 压缩包。' : '本端不支持账单文件或文件夹导入。')
-    : caps.filePick ? '选择账单文件直接导入，或添加文件夹后重新扫描。' : '请输入服务器上的文件夹路径后重新扫描；本端没有文件选择器。';
+    : !caps.folderImport ? (caps.filePick ? '本端不支持文件夹导入，请选择单个账单文件或照片；也可导入 ZIP / RAR 压缩包。' : '本端不支持账单文件或文件夹导入。')
+    : caps.filePick ? '选择账单文件或照片直接导入，或添加文件夹后重新扫描（照片走单个导入，文件夹扫描不收）。' : '请输入服务器上的文件夹路径后重新扫描；本端没有文件选择器。';
 }
 
 /* 筛选栏里两档「队列」的可见性：侧栏计数 + 下拉里的档位名。
@@ -614,7 +614,7 @@ function renderStorageHint() {
 /* 文件级提醒：不是 full 的文件一直挂在名单里，但两种说法不能混——判据在内核 reportViews 里算一次
    （unparsed / pendingReview / reviewed），这里的每个表面只读它，不再各自数一遍。
    「待复核」= 行都读出来了、只差人看，金额已经在统计里；「未解析」= 有页压根没读出行，金额真的少了。 */
-const PDF_STATUS_LABEL = {
+const STATUS_LABEL = {
   partial: '未完全解析',
   'needs-ocr': '未解析（需 OCR，本端未开启视觉通道）',
   empty: '未解析（无文本层）',
@@ -634,8 +634,12 @@ const warnPhrase = (c, where) => !c.total ? '' : `，${[
   c.review ? `${c.review} 个文件待复核` : '',
   c.unparsed ? `${c.unparsed} 个文件未完全解析` : ''].filter(Boolean).join('、')}（${where}）`;
 const reportLabel = r => r.reviewed ? 'OCR 视觉通道 · 已全部人工核对'
-  : r.unparsed ? `${PDF_STATUS_LABEL[r.status] || r.status}${r.pendingReview ? ` · ${r.pendingReview} 笔待复核` : ''}`
+  : r.unparsed ? `${STATUS_LABEL[r.status] || r.status}${r.pendingReview ? ` · ${r.pendingReview} 笔待复核` : ''}`
   : `待复核（${r.pendingReview} 笔）`;
+// 这份账单「是怎么被读出来的」：PDF 论页与文本层，照片只有一张原图，套页的说法会写成「1 页，其中文本层 0 页」
+const reportMeta = r => r.kind === 'image'
+  ? `照片 1 张，${r.ocrPages && r.ocrPages.length ? '已由本机 OCR 读出' : '本端未做 OCR'}`
+  : `${r.pages ?? '?'} 页，其中文本层 ${r.textPages ?? 0} 页${r.ocrPages && r.ocrPages.length ? `，OCR 识别 ${r.ocrPages.length} 页` : ''}`;
 function renderImportStatus() {
   const warn = warnReports();
   const unparsed = warn.filter(r => r.unparsed);
@@ -659,12 +663,12 @@ function renderImportStatus() {
         pending.length ? `${pending.length} 个文件的金额等你逐笔核对` : ''].filter(Boolean).join('；')}`}</div>` + list.map(r => `
     <div class="import-item">
       <div class="import-item-title"><span class="fname" title="${esc(r.folder || '')}">${esc(r.file)}</span><em>${esc(reportLabel(r))}</em></div>
-      <div class="import-item-meta">${esc(`${r.pages ?? '?'} 页，其中文本层 ${r.textPages ?? 0} 页${r.ocrPages && r.ocrPages.length ? `，OCR 识别 ${r.ocrPages.length} 页` : ''}`)}</div>
+      <div class="import-item-meta">${esc(reportMeta(r))}</div>
       ${(r.notes || []).map(n => `<div class="import-item-note">· ${esc(n)}</div>`).join('')}
     </div>`).join('') +
     `<div class="import-status-foot">${
       warn.some(r => r.pendingReview > 0) ? '标了待复核的金额已经计入看板和导出，但可能读错，请在明细中逐笔核对。' : ''}${
-      unparsed.some(r => r.status === 'needs-ocr') ? '图片页需 OCR（本端未开启视觉通道）。' : ''}${
+      unparsed.some(r => r.status === 'needs-ocr') ? '还没做 OCR 的扫描页与照片，到开启了视觉通道的端重新导入一次即可。' : ''}${
       unparsed.length ? '没解析出来的行不会出现在统计里，也不会用估算补齐。' : ''}${
       done.length ? '已核对的文件里，OCR 行同时解除了去重的弱通道限制。' : ''}</div>`;
 }
@@ -3152,6 +3156,10 @@ function ocrProgress(show, text) {
   box.classList.toggle('hidden', !show);
   if (text != null) $('#ocrProgressText').textContent = text;
 }
+// 进度带上的说法按通道分：PDF 是一页一页地过，照片一次就是一张，写「第 1/1 页」是假装有页
+const ocrProgressLabel = p => p.kind === 'image'
+  ? `OCR 识别照片 · ${p.file}`
+  : `OCR 第 ${p.index + 1}/${p.total} 页 · ${p.file}`;
 $('#btnOcrCancel').onclick = () => { if (ocrCtl) ocrCtl.abort(); };
 
 $('#btnScan').onclick = async () => {
@@ -3162,7 +3170,7 @@ $('#btnScan').onclick = async () => {
   try {
     const r = await api('/api/scan', { method: 'POST', body: '{}', ocrCtx: {
       signal: ocrCtl.signal,
-      onProgress: p => ocrProgress(true, `OCR 第 ${p.index + 1}/${p.total} 页 · ${p.file}`),
+      onProgress: p => ocrProgress(true, ocrProgressLabel(p)),
     } });
     await refresh();
     const errMsg = r.errors && r.errors.length ? `（${r.errors.length} 个文件解析失败）` : '';
@@ -3198,7 +3206,7 @@ async function importBill(file) {
     if (!unit) { toast('已取消导入'); return; }
     const r = await kernel.importFile(unit, { ocr: {
       signal: ocrCtl.signal,
-      onProgress: p => ocrProgress(true, `OCR 第 ${p.index + 1}/${p.total} 页 · ${p.file}`),
+      onProgress: p => ocrProgress(true, ocrProgressLabel(p)),
     } });
     await refresh();
     if (r.duplicate) { toast('该文件已导入，未重复添加'); return; }
@@ -3213,7 +3221,7 @@ async function importBill(file) {
     ocrProgress(false);
     ocrCtl = null;
     btn.classList.remove('loading');
-    btn.textContent = '选择账单文件…';
+    btn.textContent = '选择账单文件或照片…';
     $('#billFileInput').value = '';
     renderImportControls();
   }

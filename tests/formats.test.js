@@ -7,7 +7,7 @@ import path from 'path';
 import * as XLSXns from 'xlsx';
 import { zipSync } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
-import { scanFiles, setUnrarWasm, setCMapUrl } from '../core/scan.js';
+import { scanFiles } from '../core/scan.js';
 import { dedupMerge } from '../core/dedup.js';
 import { makePdf } from '../samples/make-pdf-sample.js';
 import { installNodeOcr } from './tools/node-ocr.js';
@@ -16,11 +16,9 @@ import * as F from './format-fixtures.js';
 const XLSX = XLSXns.default ?? XLSXns;
 const ROOT = path.join(import.meta.dirname, '..');
 
-// 内核需要的二进制资源与 Node 宿主同源：rar 解压器 + pdf.js 的 CJK cmaps
-setUnrarWasm(new Uint8Array(fs.readFileSync(path.join(ROOT, 'node_modules', 'node-unrar-js', 'dist', 'js', 'unrar.wasm'))));
-setCMapUrl(path.join(ROOT, 'node_modules', 'pdfjs-dist', 'cmaps') + '/');
-// 视觉通道引擎与渲染器：与生产宿主同源。注入后扫描件夹具走完整条 OCR 管线
-await installNodeOcr(ROOT);
+// 二进制资源（rar wasm）、cmaps 与视觉通道（引擎 / PDF 页渲染器 / 图片解码器）都由生产宿主装：
+// 注入后扫描件夹具走完整条 OCR 管线，测试与装机用的是同一份装配
+await installNodeOcr();
 
 let pass = 0;
 const fails = [];

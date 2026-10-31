@@ -1,7 +1,7 @@
 // OCR 引擎（tesseract.js）在浏览器 / WebView 两端的装配，宿主共用。
 // 主线程 API 走 vendor 静态脚本懒加载：不进 vite 单文件 bundle、不进快照，
 // 首次用到 OCR 才加载；worker/wasm/语言包都在 /vendor/tesseract/ 下随包分发，全程离线。
-import { setOcrEngine, setPdfPageRenderer } from '../../core/ocr.js';
+import { setOcrEngine, setPdfPageRenderer, setOcrImageDecoder, fitLongEdge } from '../../core/ocr.js';
 
 let loading = null;
 function loadTesseract() {
@@ -46,5 +46,35 @@ export function installOcrEngine() {
       image: canvas, width: canvas.width, height: canvas.height,
       release: () => { canvas.width = 0; canvas.height = 0; },
     };
+  });
+  // 手机照片解码：EXIF 方向必须在这里转正——竖着拍的照片在 OCR 眼里是一堵躺着的墙，
+  // 转不成就读不出行（imageOrientation:'from-image' 让浏览器按 EXIF 摆正，WebChrome/WebView 都支持）。
+  // 尺寸按内核算的长边上限缩（手机原图 4000px 起，直接喂会把 WebView 的堆撑爆），
+  // 再铺一层白底：截图常带透明通道，透明在引擎那里等于黑底白字，认不得。
+  setOcrImageDecoder(async (bytes, opts = {}) => {
+    const blob = new Blob([bytes]);
+    let bmp;
+    try {
+      bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    } catch {
+      bmp = await createImageBitmap(blob); // 老引擎不认选项包也得尽量读，方向错了由复核兜住
+    }
+    try {
+      const size = fitLongEdge(bmp.width, bmp.height, opts.maxLongEdge);
+      const canvas = document.createElement('canvas');
+      canvas.width = size.width;
+      canvas.height = size.height;
+      const ctx2d = canvas.getContext('2d', { willReadFrequently: true });
+      ctx2d.fillStyle = '#ffffff';
+      ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+      ctx2d.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      return {
+        image: canvas, width: canvas.width, height: canvas.height,
+        release: () => { canvas.width = 0; canvas.height = 0; bmp.close(); },
+      };
+    } catch (e) {
+      bmp.close();
+      throw e;
+    }
   });
 }

@@ -4,7 +4,7 @@
 import { hashHex, hashBytes, randHex } from './hash.js';
 import { dedupMerge } from './dedup.js';
 import { parseDate } from './normalize.js';
-import { scanFolders, scanFiles, SCAN_EXTS, MAX_FILE_SIZE } from './scan.js';
+import { scanFolders, scanFiles, IMPORT_EXTS, MAX_FILE_SIZE } from './scan.js';
 
 const STANDARD_FIELDS = [
   ['txid', '交易号'], ['day', '日期'], ['date', '精确时间'], ['amount', '金额'], ['direction', '收支方向'],
@@ -233,11 +233,11 @@ export async function createStore({ persist, persistUi } = {}) {
     const machineRows = new Map();
     for (const t of [...state.scanned, ...state.imports.flatMap(i => i.transactions)]) {
       if (t.reviewState !== 'pending') continue;
-      // 归因用原始行上的来源键（PDF 是 `文件名#PDF`），与报告里的 file 是同一个值，不靠文件名猜。
+      // 归因用原始行上的来源键（视觉通道是 `文件名#PDF` / `文件名#IMG`），与报告里的 file 是同一个值，不靠文件名猜。
       // 在原始行层数，不受合并、解去重与隐藏影响
       const src = (t.sources || [t.source])[0];
       if (!t.rawId || !src) continue;
-      const f = String(src).replace(/#PDF$/, '');
+      const f = String(src).replace(/#(PDF|IMG)$/, '');
       if (!machineRows.has(f)) machineRows.set(f, []);
       machineRows.get(f).push(t.rawId);
     }
@@ -301,7 +301,8 @@ export async function createStore({ persist, persistUi } = {}) {
   async function importFile(unit, ctx) {
     if (loadError) throw fail(500, loadError);
     if (!unit || typeof unit.name !== 'string' || !(unit.bytes instanceof Uint8Array)) throw fail(400, '账单文件无效');
-    if (!SCAN_EXTS.some(ext => unit.name.toLowerCase().endsWith(ext))) throw fail(400, '不支持的账单文件格式');
+    // 单文件导入比目录扫描宽一档（照片只从这里进），宿主的两处过滤器与这里必须读同一份 IMPORT_EXTS
+    if (!IMPORT_EXTS.some(ext => unit.name.toLowerCase().endsWith(ext))) throw fail(400, '不支持的账单文件格式');
     if (unit.bytes.length > MAX_FILE_SIZE) throw fail(400, '账单文件不能超过 200 MB');
     const key = hashBytes(unit.bytes, 12);
     if (state.imports.some(i => i.key === key)) return { duplicate: true };
@@ -680,7 +681,10 @@ export async function createStore({ persist, persistUi } = {}) {
   // 两档各写一行（同一份判据见 reportViews）：待复核的那些金额已经在这份导出里，只是可能读错。
   function csvNote() {
     const warn = info().fileReports.filter(r => r.status !== 'full' && !r.reviewed);
-    const tag = r => `${r.file}（${r.pages ?? '?'}页中${r.textPages ?? 0}页文本层${r.pendingReview ? `，${r.pendingReview} 笔待复核` : ''}）`;
+    // 照片按「张」说：套页的说法会在 CSV 头部留下「1页中0页文本层」这种读不懂的注记
+    const tag = r => `${r.file}（${r.kind === 'image'
+      ? '照片'
+      : `${r.pages ?? '?'}页中${r.textPages ?? 0}页文本层`}${r.pendingReview ? `，${r.pendingReview} 笔待复核` : ''}）`;
     const unparsed = warn.filter(r => r.unparsed);
     const review = warn.filter(r => !r.unparsed);
     return (unparsed.length

@@ -168,11 +168,16 @@ async function err(fn) {
   ok('重新扫描不清空单文件导入与编辑', store.getView().length === 1 && store.getView()[0].counterparty === '导入后编辑');
   const reloaded = await createStore({ persist: { load: () => saved, save: () => {} } });
   ok('重新打开账本保留单文件导入', reloaded.info().rawCount === 1 && reloaded.info().files === 1 && reloaded.exportCsv().includes('导入后编辑'));
-  const invalid = await err(() => store.importFile({ name: 'image.png', bytes: unit.bytes }));
+  const invalid = await err(() => store.importFile({ name: '照片.heic', bytes: unit.bytes }));
   ok('不支持的单文件格式明确报错', invalid && invalid.message.includes('不支持'));
   const empty = await err(() => store.importFile({ name: 'empty.csv', bytes: new TextEncoder().encode('hello') }));
   ok('未识别到记录明确报错', empty && empty.message.includes('未识别'));
   ok('失败导入不改变已存账本', store.info().rawCount === 1 && store.info().files === 1);
+  // 照片只走单文件导入这道宽一档的门：没有视觉通道的一端不报错，只留一张「本端未开启视觉通道」的报告
+  const photoStore = await createStore({ persist: { load: () => null, save: () => {} } });
+  const photo = await photoStore.importFile({ name: '账单照片.png', bytes: new Uint8Array([137, 80, 78, 71]) });
+  ok('照片在单文件入口放行并挂上待 OCR 的报告', photo.files === 1 && photo.rawCount === 0
+    && photo.fileReports.some(r => r.kind === 'image' && r.status === 'needs-ocr'), photo);
   const locked = await createStore({ persist: { load: () => { throw new Error('坏账本'); }, save: () => { throw new Error('不应写入'); } } });
   const readonly = await err(() => locked.importFile(unit));
   ok('只读模式拒绝单文件导入且不改变内存', readonly && readonly.status === 500 && locked.getView().length === 0);

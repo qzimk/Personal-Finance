@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { createRequire } from 'module';
 import { VENDOR } from '../core/vendor-assets.js';
 import { walkFiles as walk } from '../core/walk.js';
-import { setOcrEngine, setPdfPageRenderer } from '../core/ocr.js';
+import { setOcrEngine, setPdfPageRenderer, setOcrImageDecoder, fitLongEdge } from '../core/ocr.js';
 
 // 本端能做到什么程度，前端据此决定开放哪些入口（同一份数据模型，能力不同而已）
 // 数据目录与 server/index.js 取的是同一个：账本真实路径要在界面上给用户看
@@ -88,6 +88,21 @@ function install({ setUnrarWasm, setCMapUrl }) {
     ctx2d.fillStyle = '#ffffff';
     ctx2d.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext: ctx2d, viewport: vp }).promise;
+    const png = await canvas.encode('png');
+    return { image: png, width: canvas.width, height: canvas.height, release: () => {} };
+  });
+  // 图片解码（手机照片通道）：缩放算法走内核的 fitLongEdge，与 WebView 端同一份。
+  // @napi-rs/canvas 不读 EXIF 方向，所以这里只当图是正的——测试夹具因此用正立的 PNG；
+  // 真实照片带 EXIF 转正的那一条只能在设备上验（WebView 端由浏览器按 EXIF 摆正）。
+  setOcrImageDecoder(async (bytes, opts = {}) => {
+    const { loadImage, createCanvas } = await import('@napi-rs/canvas');
+    const img = await loadImage(Buffer.from(bytes));
+    const size = fitLongEdge(img.width, img.height, opts.maxLongEdge);
+    const canvas = createCanvas(size.width, size.height);
+    const ctx2d = canvas.getContext('2d');
+    ctx2d.fillStyle = '#ffffff';
+    ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+    ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height);
     const png = await canvas.encode('png');
     return { image: png, width: canvas.width, height: canvas.height, release: () => {} };
   });

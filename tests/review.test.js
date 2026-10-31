@@ -6,7 +6,8 @@
 //   4) 编辑一条待复核记录 = 人看过它，同样出队；
 //   5) 人工确认只落在「机器没把握」的成员上，无损成员既不拦出队也不接收确认；
 //   6) 文件级提醒跟着队列走——OCR 行全部核对完警告才撤，退回或撤销立刻回来；
-//      而警告的说法由同一份判据决定：行都读出来了只差人看的是「待复核」，压根没读出行来的才是「未解析」。
+//      而警告的说法由同一份判据决定：行都读出来了只差人看的是「待复核」，压根没读出行来的才是「未解析」；
+//   7) 手机照片与扫描件 PDF 读同一份判据（照片把「这张图」当成一页登记），但措辞各说各的：页与张不混。
 // 用法：node tests/review.test.js
 import { createStore } from '../core/store.js';
 import { makeTransaction } from '../core/normalize.js';
@@ -51,6 +52,25 @@ function scanReport(over = {}) {
 function csvReport(over = {}) {
   return { kind: 'csv', file: '招商银行交易流水.csv', status: 'full', pages: 0, textPages: 0,
     imagePages: [], garbledPages: [], ocrPages: [], rows: 1, notes: [], ...over };
+}
+
+// 手机照片里的一行：来源键带 #IMG，通道是 image-ocr（判据与扫描件共用同一份）
+function photoRow(index, amount) {
+  const t = makeTransaction({
+    source: '账单照片.jpg#IMG', unitKey: 'photo-1', index,
+    date: new Date('2026-05-26T10:00:00'), amount, direction: 'expense',
+    counterparty: '灰底商户', description: '扫码付款', account: '招行储蓄卡',
+    channel: 'image-ocr', balance: 1000, ocrConf: 0.68, reviewState: 'pending',
+  });
+  t.balanceOk = false;
+  t.balanceExpected = +(1000 - amount).toFixed(2);
+  return t;
+}
+
+// 照片的页词汇是「一页 = 这张照片本身」，所以 imagePages/ocrPages 各填一个 1，判据不必为图片另开分支
+function photoReport(over = {}) {
+  return { kind: 'image', file: '账单照片.jpg', status: 'partial', pages: 1, textPages: 0,
+    imagePages: [1], garbledPages: [], ocrPages: [1], rows: 2, notes: [], ...over };
 }
 
 /* ---------- 1. 待复核可见、确认落盘、重开不丢 ---------- */
@@ -259,6 +279,42 @@ function csvReport(over = {}) {
   const hid = s2.store.info().fileReports[0];
   ok('隐藏未核对的 OCR 行不算核对完', hid.pendingReview === 1 && hid.reviewed === false
     && /待复核/.test(s2.store.exportCsv().split('\n')[0]), hid);
+}
+
+/* ---------- 10. 照片报告走同一份判据，但措辞按「张」不按「页」 ---------- */
+{
+  const rows = [photoRow(1, 268.00), photoRow(9, 58.00)];
+  const { store } = await fresh(rows, { fileReports: [photoReport()] });
+  const rep = () => store.info().fileReports[0];
+  ok('照片的待复核按 #IMG 归到同一个文件上', rep().pendingReview === 2 && !rep().reviewed
+    && rep().unparsed === false, rep());
+  const head = store.exportCsv().split('\n')[0];
+  ok('照片进 CSV 注意行时说照片，不说「1页中0页文本层」',
+    head.includes('账单照片.jpg（照片') && !/页中\d+页文本层/.test(head) && /2 笔待复核/.test(head), head);
+  const all = await store.setReview({ ids: store.getView().map(t => t.id), reviewState: 'confirmed' });
+  ok('照片行全部核对后文件级警告撤掉', all.ok && rep().reviewed === true
+    && rep().pendingReview === 0 && !store.exportCsv().replace(/^\uFEFF/, '').startsWith('# 注意'), rep());
+
+  // 一张压根没认出字的照片：内核不会给它任何行，判据落在未解析，与「等你看」是两件事
+  const s2 = await fresh([], { fileReports: [photoReport({ status: 'unrecognized', ocrPages: [], rows: 0, notes: ['照片上没认出任何文字'] })] });
+  const nr = s2.store.info().fileReports[0];
+  const nHead = s2.store.exportCsv().split('\n')[0];
+  ok('没认出字的照片算未解析而不是待复核', nr.pendingReview === 0 && nr.reviewed === false
+    && nr.unparsed === true && nHead.includes('未完全解析') && !/待复核/.test(nHead), { nr, nHead });
+
+  // 换到没有视觉通道的一端打开同一本账：照片留在名单里，且不会被误报成「已核对」
+  const s3 = await fresh([], { fileReports: [photoReport({ status: 'needs-ocr', ocrPages: [], rows: 0 })] });
+  const gr = s3.store.info().fileReports[0];
+  const gHead = s3.store.exportCsv().split('\n')[0];
+  ok('未注入视觉通道的端仍挂着照片警告', gr.reviewed === false && gr.unparsed === true
+    && gHead.includes('账单照片.jpg（照片）') && !/待复核/.test(gHead), { gr, gHead });
+
+  // 把没核对的照片行隐藏起来 ≠ 看过它：#IMG 归因走的也是 rawId，不该因「看不见」而消失
+  const s4 = await fresh([photoRow(1, 268.00)], { fileReports: [photoReport({ rows: 1 })] });
+  await s4.store.removeEntry(s4.store.getView()[0].id);
+  const hid = s4.store.info().fileReports[0];
+  ok('隐藏未核对的照片行不算核对完', hid.pendingReview === 1 && hid.reviewed === false
+    && /待复核/.test(s4.store.exportCsv().split('\n')[0]), hid);
 }
 
 console.log(fails.length ? `复核队列回归失败 ${fails.length} 项：\n  ${fails.join('\n  ')}`

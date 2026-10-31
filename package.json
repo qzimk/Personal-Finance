@@ -1,6 +1,6 @@
 {
   "name": "personal-finance-dashboard",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "个人记账财报看板（桌面应用）：多文件夹摄取、语义去重合并、手动记账、可自定义看板",
   "type": "module",
@@ -10,8 +10,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "node tests/contract.test.js && node tests/kernels.test.js && node tests/formats.test.js && node tests/ocr.test.js && node tests/walk.test.js && node tests/ledger.test.js && node tests/review.test.js && node tests/escape.test.js && node tests/ui-separate.test.js && node tests/packaging.test.js",
-    "test:ui": "node tests/tools/verify.mjs && node tests/tools/sensitivity.mjs && node tests/tools/ledger-ui.mjs && node tests/tools/review-ui.mjs && node tests/tools/scroll-ui.mjs && node tests/tools/tier-ui.mjs && node tests/tools/popup-style.mjs && node tests/tools/csp.mjs && node tests/tools/local-kernel.mjs && node tests/tools/xss.mjs",
+    "test": "node tests/contract.test.js && node tests/kernels.test.js && node tests/formats.test.js && node tests/ocr.test.js && node tests/image.test.js && node tests/walk.test.js && node tests/ledger.test.js && node tests/review.test.js && node tests/escape.test.js && node tests/ui-separate.test.js && node tests/packaging.test.js",
+    "test:ui": "node tests/tools/verify.mjs && node tests/tools/sensitivity.mjs && node tests/tools/ledger-ui.mjs && node tests/tools/review-ui.mjs && node tests/tools/photo-ui.mjs && node tests/tools/scroll-ui.mjs && node tests/tools/tier-ui.mjs && node tests/tools/popup-style.mjs && node tests/tools/csp.mjs && node tests/tools/local-kernel.mjs && node tests/tools/xss.mjs",
     "test:android": "node tests/tools/android-ui.mjs",
     "preview:android": "node tests/tools/preview.mjs android",
     "preview:pc": "node tests/tools/preview.mjs pc",

@@ -100,6 +100,29 @@ ok('发版主题标在窗口标题、标签页与账户设置里',
   && /OCR 版/.test(appLine) && conf.productName === '个人记账财报看板',
   { title: windows[0].title, productName: conf.productName, appLine });
 
+// 7) 照片入口的三处过滤器必须读同一份表：内核闸门（IMPORT_EXTS）、网页 <input accept>、
+//    Tauri 原生对话框 filters。对不齐的表现是：对话框里选得到的文件在内核那儿被拒；
+//    反方向更糟——文件夹扫描若也收照片，一次重扫就会静默烧掉几分钟 OCR
+const { SCAN_EXTS, IMPORT_EXTS } = await import('../core/scan.js');
+const accept = (indexHtml.match(/id="billFileInput"[^>]*accept="([^"]*)"/) || [])[1] || '';
+const acceptList = accept.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+ok('网页文件选择器的 accept 与内核导入白名单逐项一致',
+  acceptList.length === IMPORT_EXTS.length && IMPORT_EXTS.every(e => acceptList.includes(e.toLowerCase())),
+  { acceptList, IMPORT_EXTS });
+const photoExts = ['.jpg', '.jpeg', '.png'];
+ok('照片在单文件导入白名单里，但不在文件夹扫描里',
+  photoExts.every(e => IMPORT_EXTS.includes(e)) && photoExts.every(e => !SCAN_EXTS.includes(e)),
+  { SCAN_EXTS, IMPORT_EXTS });
+const tauriSrc = fs.readFileSync(path.join(ROOT, 'public', 'src', 'host-tauri.js'), 'utf8');
+ok('Tauri 原生对话框的过滤器引用同一份 IMPORT_EXTS（不许抄一份走）',
+  /import\s*\{[^}]*IMPORT_EXTS[^}]*\}\s*from\s*'[^']*core\/scan\.js'/.test(tauriSrc)
+    && /filters:\s*\[\{\s*name:[^}]*extensions:\s*IMPORT_EXTS\.map/.test(tauriSrc),
+  tauriSrc.match(/filters:[^\n]*/)?.[0]);
+const dialogTitle = tauriSrc.match(/title:\s*'选择账单文件或照片'/) ? '选择账单文件或照片' : '';
+const btnLabel = (indexHtml.match(/id="btnImportFile"[^>]*>([^<]*)/) || [])[1] || '';
+ok('两个文件入口（按钮与原生对话框）说的是同一句话', dialogTitle === '选择账单文件或照片'
+  && btnLabel.startsWith('选择账单文件或照片'), { dialogTitle, btnLabel });
+
 console.log(`\n打包配置回归${fails.length ? '失败' : '通过'}：${pass} 项${fails.length ? `，失败 ${fails.length} 项` : ''}。`);
 console.log('装完才生效的坑已钉住：Tauri 接管拖放会让 HTML5 拖拽失效，卡片就拖不动。');
 for (const f of fails) console.log('  FAIL ' + f);

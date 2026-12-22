@@ -117,7 +117,13 @@ async function killApp() {
   proc = null;
   await waitPortClosed();
 }
-const readLedger = () => JSON.parse(readFileSync(REAL, 'utf8'));
+// 账本现在是「提交文件 + ledger/ 大对象」（见 core/ledger.js）：界面偏好落在提交文件的 meta.ui 里，
+// 大对象只是扫描行与导入行。这里只读提交文件，把 ui 抬到顶层，好让下面的断言与老账本共用一套写法
+const readLedger = () => {
+  const j = JSON.parse(readFileSync(REAL, 'utf8'));
+  if (j && j.meta && j.meta.ui !== undefined) j.ui = j.meta.ui;
+  return j;
+};
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // 换宽度会触发一次全量实测（好几秒），落盘在重画之前发出，但落地仍要等一会儿——轮询着等，别写死时长
 async function waitLedger(pred, ms = 30000) {
@@ -131,8 +137,9 @@ async function waitLedger(pred, ms = 30000) {
 // 跑完把界面偏好原样写回：只碰 ui 一个字段，数据一个字节都不动
 function restoreUi(ui) {
   const j = JSON.parse(readFileSync(REAL, 'utf8'));
-  if (ui === undefined) delete j.ui;
-  else j.ui = ui;
+  const into = j && j.meta ? j.meta : j; // 新格式写 meta.ui，老整包账本写顶层 ui
+  if (ui === undefined) delete into.ui;
+  else into.ui = ui;
   const tmp = join(dirname(REAL), 'state.json.restore.tmp');
   writeFileSync(tmp, JSON.stringify(j));
   renameSync(tmp, REAL);

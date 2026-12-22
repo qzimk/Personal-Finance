@@ -11,10 +11,32 @@
 </head>
 <body>
 
+<!-- 图标 sprite：所有图标只在这里定义一次，按钮用 <use href="#i-xxx"> 引用。
+     以前全是 emoji：不同系统画得不一样、读屏会念出「齿轮」「向下箭头」，与语义无关。 -->
+<svg class="icon-sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M4 12h16"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/><circle cx="12" cy="12" r="2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v10M7 10l5 5 5-5M5 19h14"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V6M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-6M22 19H2"/></symbol>
+  <!-- 菜单项图标：以前是 ✎ / ✕ / ⊘ / ≡ 这类字符，不同系统字重字宽各画一套，
+       也和主界面那套描边图标对不上；统一收进这张表，菜单只写图标名 -->
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 7.5l3 3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 13l4.5 4.5L19 7"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></symbol>
+  <symbol id="i-split" viewBox="0 0 24 24"><path d="M5 4v4a4 4 0 0 0 4 4h10M15 8l4 4-4 4"/></symbol>
+  <symbol id="i-merge" viewBox="0 0 24 24"><path d="M19 4v4a4 4 0 0 1-4 4H5M9 8l-4 4 4 4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+  <symbol id="i-hide" viewBox="0 0 24 24"><path d="M4 4l16 16"/><path d="M9.8 5.4A9.7 9.7 0 0 1 12 5c5.5 0 9 7 9 7a15.4 15.4 0 0 1-3.3 4.1M6.3 7.7A15.4 15.4 0 0 0 3 12s3.5 7 9 7a9.6 9.6 0 0 0 3.9-.8"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></symbol>
+</svg>
+
 <!-- 全宽应用头栏：左账户设置 · 中总标题 · 右分享协作（桌面壳的窗口控件由系统标题栏提供） -->
 <header id="appbar">
   <div class="ab-left">
-    <button id="tbSettings" class="ab-btn" title="数据文件夹与账户配置">⚙ 账户设置</button>
+    <button id="tbSettings" class="ab-btn" title="数据文件夹与账户配置"><svg class="ico" aria-hidden="true"><use href="#i-sliders"></use></svg>账户设置</button>
   </div>
   <div class="ab-title">个人记账看板</div>
   <div class="ab-right">
@@ -25,16 +47,8 @@
 <div class="app">
   <aside>
     <label class="side-pick">主题
-      <select id="themeSelect">
-        <option value="light">白天 · 浅色扁平</option>
-        <option value="dark">黑夜 · 深灰</option>
-        <option value="neon">霓虹 · 荧光暗色</option>
-        <option value="stock">炒股风 · 红涨绿跌</option>
-        <option value="fresh">小清新 · 薄荷</option>
-        <option value="menu">菜单风 · 纸墨</option>
-        <option value="flat">平面风 · 色块</option>
-        <option value="blackgold">黑金雅致</option>
-        <option value="whitegold">白金雅致</option>
+      <select id="themeSelect" aria-label="主题">
+        <!-- 选项由 core/themes.js 注册表在启动时生成：主题名只有那一份，页面里不再抄第二份 -->
       </select>
     </label>
 
@@ -46,7 +60,7 @@
       </select>
     </label>
 
-    <button id="btnAddEntry" class="btn primary block">＋ 记一笔</button>
+    <button id="btnAddEntry" class="btn primary block"><svg class="ico" aria-hidden="true"><use href="#i-plus"></use></svg>记一笔</button>
 
     <section class="card">
       <h2>全局筛选</h2>
@@ -93,23 +107,23 @@
     <div class="toolbar">
       <h1 class="page-title">财报看板</h1>
       <div class="toolbar-actions">
-        <button class="info-dot" data-info="hintBoard" aria-label="看板用法说明" title="看板用法说明">!</button>
+        <button class="info-dot" data-info="hintBoard" aria-label="看板用法说明">!</button>
         <span class="muted hint" id="hintBoard" hidden>拖拽卡片标题调整前后顺序 · 卡片宽度在下拉框里选 收缩 / 尽量宽 / 占整行 · ⋯ 打开卡片菜单</span>
         <button id="parseWarn" class="parse-warn hidden" title="点击查看解析状态"></button>
-        <button id="btnExport" class="btn">⬇ 导出 CSV</button>
+        <button id="btnExport" class="btn"><svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg>导出 CSV</button>
         <button id="btnOrganize" class="btn">整理卡片</button>
       </div>
     </div>
     <div id="grid" class="grid"></div>
     <div id="empty" class="empty hidden">
-      <div class="empty-icon">📊</div>
+      <div class="empty-icon"><svg class="ico" aria-hidden="true"><use href="#i-chart"></use></svg></div>
       <div>还没有卡片，点击下方的「添加卡片」开始定制你的看板</div>
     </div>
-    <div class="grid-tail"><button id="btnAddPanel" class="btn">＋ 添加卡片</button></div>
+    <div class="grid-tail"><button id="btnAddPanel" class="btn"><svg class="ico" aria-hidden="true"><use href="#i-plus"></use></svg>添加卡片</button></div>
   </main>
 </div>
 
-<button id="toTop" class="to-top hidden" title="回到看板顶部" aria-label="回到看板顶部">↑</button>
+<button id="toTop" class="to-top hidden" title="回到看板顶部" aria-label="回到看板顶部"><svg class="ico" aria-hidden="true"><use href="#i-up"></use></svg></button>
 
 <!-- 手动记账弹窗 -->
 <div id="entryModal" class="modal hidden">
@@ -187,7 +201,7 @@
       <span class="dim-note" id="pMetricNote" hidden></span>
     </label>
     <label class="dim-row"><span id="pTopNLabel">显示条数 TopN</span><input type="number" id="pTopN" value="10" min="3" max="50"><span class="dim-note" id="pTopNNote" hidden></span></label>
-    <div class="width-row"><span>宽度状态</span><select id="pWidth" class="width-select"></select><button class="info-dot" data-info="pWidthDesc" aria-label="宽度状态说明" title="宽度状态说明">!</button><span class="muted" id="pWidthDesc" hidden></span></div>
+    <div class="width-row"><span>宽度状态</span><select id="pWidth" class="width-select"></select><button class="info-dot" data-info="pWidthDesc" aria-label="宽度状态说明">!</button><span class="muted" id="pWidthDesc" hidden></span></div>
     <label>卡片内关键词过滤（可选）<input type="text" id="pKeyword" placeholder="只统计匹配的记录"></label>
     <div class="form-grid date-row" id="dateRow">
       <label>起始日期<input type="date" id="pFrom"></label>
@@ -205,9 +219,9 @@
   <div class="modal-box">
     <h2>分享协作</h2>
     <label>生成网页快照（推荐）：单个 .html 文件内嵌全部数据、卡片布局与图表库，对方离线双击即可完整还原看板</label>
-    <button class="info-dot hidden" id="shareLanInfo" data-info="shareLanOff" aria-label="分享说明" title="分享说明">!</button>
+    <button class="info-dot hidden" id="shareLanInfo" data-info="shareLanOff" aria-label="分享说明">!</button>
     <div class="share-row">
-      <button id="btnSnapshot" class="btn primary">⬇ 生成 .html 快照</button>
+      <button id="btnSnapshot" class="btn primary"><svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg>生成 .html 快照</button>
       <span id="snapHint" class="muted"></span>
     </div>
     <div id="shareLan">
@@ -223,10 +237,8 @@
       <code id="shareSummary">…</code>
       <button id="btnCopySummary" class="btn sm">复制</button>
     </div>
-    <label>完整账本文件</label>
-    <div class="share-row">
-      <button id="btnExportCsv" class="btn">⬇ 导出合并 CSV</button>
-    </div>
+    <!-- 导出合并 CSV 只留看板工具栏那一个入口：协作区这里原来再放一份，
+         点下去走的是同一个 exportCsv()，属于纯重复入口 -->
     <div class="modal-actions">
       <button id="btnShareClose" class="btn">关闭</button>
     </div>
@@ -252,7 +264,7 @@
         </div>
         <button id="btnBrowse" class="btn ghost block" disabled>浏览选择文件夹…</button>
         <ul id="folderList" class="folder-list"></ul>
-        <button id="btnScan" class="btn block">⟳ 重新扫描</button>
+        <button id="btnScan" class="btn block"><svg class="ico" aria-hidden="true"><use href="#i-refresh"></use></svg>重新扫描</button>
       </fieldset>
       <div id="scanSummary" class="muted scan-summary"></div>
       <div id="ocrProgress" class="ocr-progress hidden">
@@ -262,10 +274,10 @@
       <div id="importStatus" class="import-status hidden"></div>
     </section>
     <section class="card" id="rulesCard">
-      <h2>去重规则 <button class="info-dot" data-info="hintRules" aria-label="去重规则说明" title="去重规则说明">!</button></h2>
+      <h2>去重规则 <button class="info-dot" data-info="hintRules" aria-label="去重规则说明">!</button></h2>
       <label class="check"><input type="checkbox" id="ruleBuiltin"> 内置规则（交易号一致 / 交易号为空时其余列内容全部一致）</label>
       <div id="ruleList" class="rule-list"></div>
-      <button id="btnAddRule" class="btn ghost sm block">＋ 新增自定义规则</button>
+      <button id="btnAddRule" class="btn ghost sm block"><svg class="ico" aria-hidden="true"><use href="#i-plus"></use></svg>新增自定义规则</button>
       <div class="rule-actions">
         <button id="btnSaveRules" class="btn primary sm">保存并应用</button>
         <button id="btnRestoreAll" class="btn sm hidden">全部恢复去重</button>
@@ -273,11 +285,11 @@
       <p class="muted rule-hint" id="hintRules" hidden>自定义规则：所选字段全部相同即判定为同一笔（字段需均有值）；除标准列外还可选用文件里的原始列或标签（如 账单ID、recipe_id、OFX类型）。在明细表点「解去重」可把合并记录拆回单独条目，已拆出 <b id="unmergedCount">0</b> 笔。</p>
     </section>
     <section class="card" id="opsCard">
-      <h2>批量操作（可撤销） <button class="info-dot" data-info="hintOps" aria-label="批量操作说明" title="批量操作说明">!</button></h2>
+      <h2>批量操作（可撤销） <button class="info-dot" data-info="hintOps" aria-label="批量操作说明">!</button></h2>
       <div id="opsList" class="ops-list"></div>
       <p class="muted rule-hint" id="hintOps" hidden>每次批量修改 / 批量隐藏存为一个操作组，记录改动前的原值；撤销按组回滚，不影响其后发生的其它操作。</p>
     </section>
-    <p class="muted" id="appVersion">版本 1.2.1 · OCR 版：扫描版账单与手机照片由本机视觉通道识别，账单内容不出这台设备。</p>
+    <p class="muted" id="appVersion">版本 1.2.2 · OCR 版：扫描版账单与手机照片由本机视觉通道识别，账单内容不出这台设备。</p>
     <div class="modal-actions">
       <button id="btnSettingsClose" class="btn">关闭</button>
     </div>
@@ -314,7 +326,7 @@
       <label>状态<input type="text" id="edStatus" placeholder="如 交易成功"></label>
     </div>
     <section class="card">
-      <h2>合并来源（该记录由以下原始账单行合并而来） <button class="info-dot" data-info="hintParts" aria-label="合并来源说明" title="合并来源说明">!</button></h2>
+      <h2>合并来源（该记录由以下原始账单行合并而来） <button class="info-dot" data-info="hintParts" aria-label="合并来源说明">!</button></h2>
       <div id="partsList" class="parts-list"></div>
       <p class="muted rule-hint" id="hintParts" hidden>编辑保存的是合并后的展示值，按「组成员集合」持久化在 data/state.json；解去重、改规则或重新扫描导致成员变化后，该编辑将不再套用。</p>
     </section>
@@ -350,7 +362,7 @@
 <!-- 批量修改弹窗：逐字段选择改法，保存前显示影响面与改动预览（整组可撤销） -->
 <div id="batchModal" class="modal hidden">
   <div class="modal-box settings-box">
-    <h2>批量修改 <span class="muted" id="batchScope"></span> <button class="info-dot" data-info="hintBatch" aria-label="批量修改说明" title="批量修改说明">!</button></h2>
+    <h2>批量修改 <span class="muted" id="batchScope"></span> <button class="info-dot" data-info="hintBatch" aria-label="批量修改说明">!</button></h2>
     <p class="muted rule-hint" id="hintBatch" hidden>勾选要改的字段并填写新值；未勾选的字段保持原样。保存后这是一次操作，可整体撤销。</p>
     <div id="batchFields" class="batch-fields"></div>
     <datalist id="catBatchList"></datalist>
@@ -369,11 +381,11 @@
 <!-- 整理卡片：集中调整卡片顺序、实测最小宽度与宽度状态 -->
 <div id="organizeModal" class="modal hidden">
   <div class="modal-box settings-box">
-    <h2>整理卡片 <button class="info-dot" data-info="hintOrganize" aria-label="整理卡片说明" title="整理卡片说明">!</button></h2>
+    <h2>整理卡片 <button class="info-dot" data-info="hintOrganize" aria-label="整理卡片说明">!</button></h2>
     <p class="muted rule-hint" id="hintOrganize" hidden>这里集中管理所有卡片：一张卡片一块，上面是卡片名和它显示的视图种类，下面是这张卡片自己的设置。拖动行首手柄调整卡片先后顺序（落在目标上半边插到前面，下半边插到后面），右上「⋯」里可以编辑或删除。卡片的最小宽度一律按内容实测，放不下就换到下一行、绝不压缩。宽度状态下拉框里三选一：收缩（只占实测最小宽度）、尽量宽（吃掉本行剩下的宽度，同一行几张平分）、占整行（独占一整行，宽度随窗口变化）。总览与交易明细是看板骨架、不可删除，宽度固定为占整行、其余两档不可选。</p>
     <ul id="organizeList" class="organize-list"></ul>
     <div class="modal-actions">
-      <button id="btnOrganizeAdd" class="btn">＋ 添加卡片</button>
+      <button id="btnOrganizeAdd" class="btn"><svg class="ico" aria-hidden="true"><use href="#i-plus"></use></svg>添加卡片</button>
       <button id="btnOrganizeReset" class="btn ghost">恢复默认布局</button>
       <button id="btnOrganizeClose" class="btn primary">完成</button>
     </div>

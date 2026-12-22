@@ -1,0 +1,7 @@
+{
+  "default": "./mark-u2.svg",
+  "bg_color": "#f4f5f7",
+  "android_fg": "./android-fg.svg",
+  "android_bg": "./android-bg.svg",
+  "android_fg_scale": 100
+}

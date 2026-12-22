@@ -8,6 +8,8 @@ import path from 'path';
 import { spawn } from 'child_process';
 import { launch } from './cdp.mjs';
 import { makeTransaction } from '../../core/normalize.js';
+// 盘上到底存了什么：走宿主同一份增量账本拼装规则（见 core/ledger.js）
+import { readLedgerSync } from '../../hosts/node.js';
 
 const ROOT = path.join(import.meta.dirname, '..', '..');
 const PORT = 8339;
@@ -49,7 +51,7 @@ const srv = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], {
 
 const fail = [];
 const check = (name, cond, detail) => { if (!cond) fail.push(name + (detail == null ? '' : ' :: ' + JSON.stringify(detail))); };
-const readState = () => JSON.parse(fs.readFileSync(path.join(tmp, 'state.json'), 'utf8'));
+const readState = () => readLedgerSync(tmp);
 
 // 与 review-ui 同一组的三个表面 + 照片特有的那一行 meta
 const warnSurface = () => ({
@@ -121,6 +123,36 @@ try {
   const disk = readState();
   check('照片行的确认按 rawId 落盘', Object.keys(disk.reviews).length === 2
     && disk.scanned.filter(t => t.channel === 'image-ocr').every(t => t.reviewState === 'pending'), disk.reviews);
+  step('5. Express 端：选一个文件就真的导进来了');
+  // 这一端以前 caps.filePick=false，按钮整个禁用、服务端也没有导入接口。现在两端同一条路：
+  // 浏览器给文件选择器，字节走 POST /api/imports，解析在内核里做，结果落 state.imports。
+  // 这里用 CDP 直接把文件塞进 <input type=file>，走的就是用户选文件之后那条真实的 onchange 路
+  const entryNow = await b.eval(() => ({
+    disabled: document.querySelector('#btnImportFile').disabled,
+    accept: document.querySelector('#billFileInput').getAttribute('accept'),
+  }));
+  check('Express 端导入按钮可用（caps.filePick 已打开）', entryNow.disabled === false, entryNow);
+  const csvPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pf-src-')), '网页导入.csv');
+  fs.writeFileSync(csvPath, '日期,金额,收支,交易对方\n2026-06-01,88.80,支出,网页导入商户\n');
+  const beforeBytes = fs.readFileSync(csvPath);
+  const doc = await b.send('DOM.getDocument');
+  const input = await b.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#billFileInput' });
+  await b.send('DOM.setFileInputFiles', { files: [csvPath], nodeId: input.nodeId });
+  const imported = await b
+    .waitFor(`() => {
+      const box = document.querySelector('#importStatus');
+      return /网页导入\\.csv/.test(box.textContent) && {
+        list: box.textContent,
+        revoke: !!box.querySelector('[data-revoke]'),
+      };
+    }`, 30000)
+    .catch(e => ({ err: e.message }));
+  check('导入后清单里有这一次导入，并带撤销入口',
+    !imported.err && /已单独导入的文件/.test(imported.list) && imported.revoke === true, imported);
+  const disk5 = readState();
+  check('导入结果落在 state.imports 里（与桌面壳同一份）',
+    (disk5.imports || []).length === 1 && (disk5.imports[0].names || []).includes('网页导入.csv'), disk5.imports);
+  check('导入的原始文件只读：内容一个字节都没变', fs.readFileSync(csvPath).equals(beforeBytes));
 } catch (e) {
   let dump = null;
   if (b) {

@@ -153,6 +153,7 @@ const why = e => String((e && e.message) || e || '未知错误');
 // 因此同一份账单不管从哪儿进来，解析结果与 contentKey 都一致。
 // 收哪些扩展名由入口决定（目录扫描走 SCAN_EXTS、单文件导入走 IMPORT_EXTS），这里只认字节。
 // ctx.ocr：{ onProgress({ file, page, index, total, kind }), signal }——视觉通道的进度与取消
+// ctx.onFile：({ file, index, total })——逐文件进度（大目录扫描时界面上唯一能看见动静的地方）
 async function scanFiles(units, origin = '', ctx) {
   const errors = [];
   const files = [];
@@ -164,11 +165,19 @@ async function scanFiles(units, origin = '', ctx) {
   }
   const allTxns = [];
   const reports = [];
-  for (const f of files) {
+  // 每个被解析文件的字节指纹：同一份文件既在扫描目录里、又被单独导入时，
+  // 账本要能认出「这是同一份」，不把行数与文件数各算两遍（见 store.info 的 counts）
+  const fileKeys = [];
+  for (const [i, f] of files.entries()) {
     if (ctx && ctx.ocr && ctx.ocr.signal && ctx.ocr.signal.aborted) throw abortError();
+    if (ctx && ctx.onFile) ctx.onFile({ file: f.name, index: i, total: files.length, origin });
+    // 让出一次事件循环：解析是同步的 CPU 活，一个 macrotask 从头跑到尾的话，
+    // 进度根本发不出去——界面上按钮在转，页面却是死的（Express 端连进度查询都排不上队）
+    await new Promise(r => setTimeout(r, 0));
     // 内容寻址：同一份字节无论从哪个入口进来（目录扫描 / 压缩包内 / 手机分享导入）
     // 都得到同一个 key，因而得到同一批 contentKey——重复导入只会被去重，不会被重复计数
     const key = hashBytes(f.buffer, 12);
+    fileKeys.push(key);
     const { rows, report } = await parseFile(f.name, f.buffer, errors, key, ctx);
     if (!rows.length && !SHEET_EXTS.includes(extOf(f.name)) && !PDF_EXTS.includes(extOf(f.name))
       && !IMAGE_EXTS.includes(extOf(f.name))) {
@@ -177,7 +186,7 @@ async function scanFiles(units, origin = '', ctx) {
     if (report) reports.push({ ...report, folder: origin });
     allTxns.push(...rows);
   }
-  return { transactions: allTxns, files: files.length, errors, reports };
+  return { transactions: allTxns, files: files.length, fileKeys, errors, reports };
 }
 
 // 扫描多个文件夹：目录遍历由宿主完成（Node 用 fs，Android 用 SAF，iPadOS 用 Files 书签）
@@ -186,9 +195,12 @@ async function scanFolders(folders, host, ctx) {
   const allTxns = [];
   const errors = [];
   const reports = [];
+  const fileKeys = [];
   let fileCount = 0;
   for (const folder of folders) {
     if (ctx && ctx.ocr && ctx.ocr.signal && ctx.ocr.signal.aborted) throw abortError();
+    // 目录遍历本身也要出声：这一步在大目录上同样耗时间，且总数要等遍历完才知道
+    if (ctx && ctx.onWalk) ctx.onWalk({ folder });
     // isDirectory 允许是异步的（WebView/移动端要问原生桥），Node 与浏览器宿主返回同步布尔同样成立
     if (!await host.isDirectory(folder)) {
       errors.push({ file: folder, error: '文件夹不存在或不是目录' });
@@ -200,9 +212,10 @@ async function scanFolders(folders, host, ctx) {
     errors.push(...res.errors);
     reports.push(...res.reports);
     allTxns.push(...res.transactions);
+    fileKeys.push(...res.fileKeys);
     fileCount += res.files;
   }
-  return { transactions: allTxns, files: fileCount, errors, reports };
+  return { transactions: allTxns, files: fileCount, fileKeys, errors, reports };
 }
 
 export { scanFolders, scanFiles, parseSpreadsheet, parseFile, setUnrarWasm, setCMapUrl, SCAN_EXTS, IMPORT_EXTS, MAX_FILE_SIZE };

@@ -3,25 +3,27 @@
 // 移动端各自实现同一组接口（Android SAF / iPadOS Files / 分享导入）。
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath, pathToFileURL } from 'url';
+import { pathToFileURL } from 'url';
 import { createRequire } from 'module';
 import { VENDOR } from '../core/vendor-assets.js';
 import { walkFiles as walk } from '../core/walk.js';
 import { setOcrEngine, setPdfPageRenderer, setOcrImageDecoder, fitLongEdge } from '../core/ocr.js';
+import { createFileLedger, assembleLedger, LEDGER_FORMAT } from '../core/ledger.js';
 
 // 本端能做到什么程度，前端据此决定开放哪些入口（同一份数据模型，能力不同而已）
 // 数据目录与 server/index.js 取的是同一个：账本真实路径要在界面上给用户看
 const DATA_DIR = process.env.PF_DATA_DIR || path.join(import.meta.dirname, '..', 'data');
 const caps = {
-  folderWatch: true,   // 可监听文件夹变化：桌面有原生 fs 事件
+  // folderWatch / multiImport / shareIntake 已删除：前端从来没读过它们，
+  // 留着只是让「能力声明」比真实行为好看，界面上却没有任何对应功能
   folderPick: false,   // 没有原生目录对话框，账本文件夹靠手敲路径
   folderImport: true,
   typedPath: true,
-  filePick: false,
-  multiImport: true,   // 可一次选多个文件
-  shareIntake: false,  // 系统分享面板投递：桌面没有这个概念
+  // 单文件导入：界面跑在浏览器里，文件选择器由浏览器给（<input type=file>），
+  // 选出来的字节走 POST /api/imports 交给服务端内核解析。这一端能做的事与桌面壳相同，
+  // 差的只是「谁弹对话框」——能力位必须如实开放，否则按钮会被禁用，服务端接口等于没人用得上
+  filePick: true,
   nativeSave: false,   // 没有原生保存对话框：导出与快照走浏览器下载链接
-  ocr: true,           // tesseract.js 走 npm 包（install 注入），语言包用仓库内 vendored 目录
   stateFile: path.join(DATA_DIR, 'state.json'),  // 账本真实路径（界面底部显示）
 };
 
@@ -108,4 +110,43 @@ function install({ setUnrarWasm, setCMapUrl }) {
   });
 }
 
-export { caps, walkFiles, isDirectory, assets, install };
+// 账本落盘（core/ledger.js 的格式）需要的文件系统能力：只这七件事，WebView 端用插件文件系统
+// 实现同一组签名。读一个不存在的文件返回 null（不是错误），其它失败必须抛——「没有账本」与
+// 「账本读不了」是两件事，后者按空账本跑会覆盖真实数据
+const ledgerIo = {
+  async readText(p) {
+    try { return fs.readFileSync(p, 'utf8'); } catch (e) {
+      if (e.code === 'ENOENT') return null;
+      throw e;
+    }
+  },
+  async writeText(p, text) { fs.writeFileSync(p, text); },
+  async rename(from, to) { fs.renameSync(from, to); },
+  async exists(p) { return fs.existsSync(p); },
+  async remove(p) { try { fs.rmSync(p, { force: true }); } catch { /* 已经不在了 */ } },
+  async list(dir) {
+    try { return fs.readdirSync(dir); } catch (e) {
+      if (e.code === 'ENOENT') return [];
+      throw e;
+    }
+  },
+  async mkdir(dir) { fs.mkdirSync(dir, { recursive: true }); },
+};
+
+// 一个数据目录下的账本（提交文件 + 大对象），Express 壳与测试工具用法相同
+function openLedger(dir) {
+  return createFileLedger({ dir, io: ledgerIo });
+}
+
+// 同步读全一本账：验证脚本要在服务进程之外断言「盘上到底存了什么」，
+// 必须走与宿主同一份拼装规则（自己再写一遍解析就等于允许两份事实漂移）
+function readLedgerSync(dir) {
+  const text = fs.readFileSync(path.join(dir, 'state.json'), 'utf8');
+  const json = JSON.parse(text);
+  if (!json || json.format !== LEDGER_FORMAT) return json; // 老账本：整包 JSON 原样
+  const read = sha => (sha ? JSON.parse(fs.readFileSync(path.join(dir, 'ledger', `${sha}.json`), 'utf8')) : null);
+  return assembleLedger(json, read);
+}
+
+export { caps, walkFiles, isDirectory, assets, install, ledgerIo, openLedger, readLedgerSync };
+

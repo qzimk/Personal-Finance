@@ -8,6 +8,8 @@ import path from 'path';
 import { spawn } from 'child_process';
 import { launch } from './cdp.mjs';
 import { makeTransaction } from '../../core/normalize.js';
+// 盘上到底存了什么：走宿主同一份增量账本拼装规则（见 core/ledger.js），不在测试里另写一套解析
+import { readLedgerSync } from '../../hosts/node.js';
 
 const ROOT = path.join(import.meta.dirname, '..', '..');
 const PORT = 8337;
@@ -50,7 +52,7 @@ const srv = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], {
 
 const fail = [];
 const check = (name, cond, detail) => { if (!cond) fail.push(name + (detail == null ? '' : ' :: ' + JSON.stringify(detail))); };
-const readState = () => JSON.parse(fs.readFileSync(path.join(tmp, 'state.json'), 'utf8'));
+const readState = () => readLedgerSync(tmp);
 const csv = () => fetch(`${ORIGIN}/api/export.csv`).then(r => r.text());
 // 文件级提醒的三个表面：顶栏角标、账户设置名单、导出首行——它们该读同一份队列
 const warnSurface = () => ({
@@ -244,7 +246,9 @@ try {
   await b.waitFor(() => document.querySelectorAll('#grid table.data tbody tr').length === 1, 10000);
   check('「仅合并过的」只留下那一笔，且它的来源列写着 2 来源', await b.eval(() => {
     const trs = [...document.querySelectorAll('#grid table.data tbody tr')];
-    return trs.length === 1 && /8,?926/.test(trs[0].children[4].textContent) && /2 来源/.test(trs[0].children[9].textContent);
+    // 卡片版明细只有 6 列：来源徽标与「已解去重」都并进对方列下面那句小字里，
+    // 所以按整行文字找，不再按下标点第 10 列（那个下标从卡片版改窄之后就不存在了）
+    return trs.length === 1 && /8,?926/.test(trs[0].children[4].textContent) && /2 来源/.test(trs[0].textContent);
   }));
   await b.eval(() => window.__pick('fDedup', 'detached'));
   await b.waitFor(() => document.querySelectorAll('#grid table.data tbody tr').length === 0, 10000);
@@ -277,14 +281,14 @@ try {
   await b.waitFor(() => document.querySelectorAll('#grid table.data tbody tr').length === 2, 10000);
   check('拆开的两笔各挂「已解去重」徽标', await b.eval(() =>
     [...document.querySelectorAll('#grid table.data tbody tr')]
-      .every(tr => /已解去重/.test(tr.children[9].textContent))));
+      .every(tr => /已解去重/.test(tr.textContent))));
   const d1 = await b.eval(dedupOpts);
   check('拆开后两档的条数互换：合并过的空了、解去重的有 2', d1.merged === '仅合并过的' && d1.detached === '仅解去重的（2）', d1);
 
   // 「重新并入」只放这一条：拆开出来的两笔各在名单上，得都并回去它们才会重新合成一笔
   const REJOIN = () => {
     const tr = [...document.querySelectorAll('#grid table.data tbody tr')]
-      .find(r => /已解去重/.test(r.children[9].textContent));
+      .find(r => /已解去重/.test(r.textContent));
     if (!tr) return { error: '没有挂着「已解去重」的行可并' };
     tr.querySelector('.row-menu-btn').click();
     const item = [...document.querySelectorAll('.row-menu button')].find(x => /重新并入/.test(x.textContent));

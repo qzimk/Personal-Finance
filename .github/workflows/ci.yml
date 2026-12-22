@@ -1,0 +1,74 @@
+name: 单测 · 双内核契约 · 静态检查 · CDP UI
+
+# 为什么补这条：原来 CI 只有 iOS 冒烟（macOS 专属、按路径触发），而单测、双内核契约、
+# 静态检查、CDP UI 这几层全靠在人肉在本机跑——改一行核心代码没有任何自动拦截。
+# 这里把能在 Linux 跑的都接上，桌面与安卓的几何/触屏回归也放在 Linux + headless Chrome 上跑。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: 类型检查 + ESLint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # 前端源码是 TypeScript（web/*.ts），构建产物是 public/app.js：两者都要在提交里保持一致
+      - name: 构建前端
+        run: npm run build:web
+      - name: 构建产物与源码一致（没人手改过 public/app.js）
+        run: git diff --exit-code -- public/app.js
+      - run: npm run typecheck
+      - run: npm run lint
+
+  unit:
+    name: 单测 + 双内核契约 + 打包/快照回归
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
+      # npm test 里含 contract / kernels（39 步双内核契约）/ formats / ocr / image / walk /
+      # ledger / review / imports（撤销单文件导入）/ snapshot（快照内联与标题时间戳）/
+      # themes（主题单一来源）/ caps（能力声明与真实行为一致）/ escape / ui-separate / packaging
+      - run: npm test
+
+  ui:
+    name: CDP UI 回归（headless Chrome）
+    runs-on: ubuntu-latest
+    # 这一层目前有 7 条断言未过（整理卡片拖拽落点与看板刷新、原生保存、局域网地址），
+    # 详见仓库里最后一次交付说明。先以「不阻塞合并」的方式接入，等那几条修完改成硬失败。
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
+      - name: 准备样例账单
+        run: |
+          npm run sample || true
+          npm run sample:pdf || true
+      - uses: browser-actions/setup-chrome@v1
+        id: chrome
+      - name: 跑 UI 套件
+        env:
+          PF_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+        run: npm run test:ui

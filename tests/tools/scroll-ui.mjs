@@ -205,14 +205,36 @@ try {
   check('窗口分页条排成一行', d1.spread < 6, d1);
   check('窗口跳页框没被 .modal-box input 顶成整行', d1.jumpW > 24 && d1.jumpW < 100, d1);
   check('新下钻从第 1 页开始', d1.page === 1, d1);
-  // 同一页在两处应是同一批行、每一列（跳过复选框）文字与提示全等——行外观只要又分叉就会被这条抓到
+  // 同一页在两处应是同一批行：卡片版把摘要/账户并成了一句小字（6 列），窗口版仍是完整 10 列。
+  // 所以「逐列同形」要比的是内容而不是列数：前四列（日期/方向/金额/分类/对方）逐字相同，
+  // 卡片那句小字里的摘要与账户必须真的来自窗口版的对应列，来源徽章与提示两边一致
   const shape = await b.eval(`() => {
-    const cells = sel => [...document.querySelectorAll(sel)].slice(0, 3).map(tr =>
-      [...tr.children].slice(1).map(td => (td.getAttribute('title') || '') + '=' + td.textContent.trim()).join('|')).join('#');
-    return { card: cells('.table-panel tbody tr'), drill: cells('#drillList tbody tr') };
+    const rows = sel => [...document.querySelectorAll(sel)].slice(0, 3).map(tr => {
+      const tds = [...tr.children];
+      const text = td => (td.textContent || '').trim();
+      const badge = tr.querySelector('.badge[title]');
+      return {
+        head: tds.slice(2, 6).map(text).join('|'),
+        meta: (tr.querySelector('.row-meta') || {}).textContent || '',
+        all: tds.map(text).join('|'),
+        badge: badge ? badge.getAttribute('title') : '',
+        badgeText: badge ? badge.textContent.trim() : '',
+      };
+    });
+    return { card: rows('.table-panel tbody tr'), drill: rows('#drillList tbody tr') };
   }`);
-  check('卡片与窗口的明细行逐列同形（徽章与来源提示都在）',
-    shape.card.length > 0 && shape.card === shape.drill, shape);
+  const sameHead = shape.card.length > 0 && shape.card.every((r, i) => shape.drill[i] && r.head === shape.drill[i].head);
+  const metaCarried = shape.card.every((r, i) => {
+    const d = shape.drill[i] ? shape.drill[i].all : '';
+    const m = /摘要 ([^·]*)/.exec(r.meta);
+    const a = /账户 ([^·]*)/.exec(r.meta);
+    return (!m || d.includes(m[1].trim())) && (!a || d.includes(a[1].trim()));
+  });
+  const sameBadge = shape.card.every((r, i) => shape.drill[i]
+    && r.badge === shape.drill[i].badge && r.badgeText === shape.drill[i].badgeText);
+  check('卡片与窗口是同一批行、前四列逐字相同', sameHead, shape);
+  check('卡片那句摘要/账户小字来自窗口版的对应列', metaCarried, shape);
+  check('卡片与窗口的来源徽章与提示一致（徽章与来源提示都在）', sameBadge, shape);
 
   // 9) 窗口里翻页 → 回顶部；勾一格 → 页码与位置都留住
   await b.eval(() => { document.querySelector('#drillPager button[data-pg="next"]').click(); return true; });
@@ -247,8 +269,9 @@ try {
   check('重新下钻回到第 1 页', d5.page === 1, d5);
   check('重新下钻从列表顶部看起', d5.top === 0, d5);
 
-  const files = fs.readdirSync(tmp);
-  check('临时数据目录里只有账本', files.length === 1 && files[0] === 'state.json', files);
+  // 账本现在是「提交文件 state.json + ledger/ 里的大对象」（见 core/ledger.js）
+  const files = fs.readdirSync(tmp).filter(f => f !== 'ledger');
+  check('临时数据目录里只有账本', files.length === 1 && files[0] === 'state.json', fs.readdirSync(tmp));
 } catch (e) {
   check('页面加载与操作', false, String(e.message || e));
 } finally {

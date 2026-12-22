@@ -1,0 +1,10 @@
+node_modules
+dist
+public/vendor
+public/app.js
+src-tauri
+tests/tools/out
+artifacts
+data
+samples
+*.min.js

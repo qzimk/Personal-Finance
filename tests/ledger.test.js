@@ -186,5 +186,50 @@ async function err(fn) {
   ok('导入落盘失败明确报错并回退数据', unsaved && unsaved.message.includes('ENOSPC') && fullDisk.getView().length === 0 && fullDisk.info().scannedAt === null);
 }
 
-console.log(fails.length ? `账本安全回归失败 ${fails.length} 项：\n  ${fails.join('\n  ')}` : `账本安全回归通过：${pass} 项检查——读坏只读、写失败必报、并发写串行、损坏账本原文未被覆盖、单文件导入与重扫隔离。`);
+/* ---------- 6. Express 端单文件导入：字节进得来，来源文件一字不动 ---------- */
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-import-'));
+  const DATA = path.join(tmp, 'data');
+  fs.mkdirSync(DATA);
+  // 来源文件放在数据目录之外：这一条要证明「服务端只读来源、只写自己的数据目录」
+  const SRC = path.join(tmp, '来源账单.csv');
+  fs.writeFileSync(SRC, '日期,金额,收支,交易对方\n2026-10-02,66.60,支出,HTTP 导入商户\n');
+  const before = fs.readFileSync(SRC);
+  const PORT6 = 8424;
+  const srv = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], {
+    env: { ...process.env, PORT: String(PORT6), PF_DATA_DIR: DATA },
+    stdio: 'ignore',
+  });
+  try {
+    for (let i = 0; i < 60; i++) {
+      try { if ((await fetch(`http://localhost:${PORT6}/api/state`)).ok) break; } catch {}
+      await new Promise(r => setTimeout(r, 200));
+    }
+    const caps = await (await fetch(`http://localhost:${PORT6}/api/state`)).json();
+    ok('Express 端声明自己能选单个账单文件', caps.caps && caps.caps.filePick === true, caps.caps);
+    const post = body => fetch(`http://localhost:${PORT6}/api/imports?name=${encodeURIComponent('来源账单.csv')}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body,
+    });
+    const res = await post(fs.readFileSync(SRC));
+    const r = await res.json();
+    ok('Express 端收到单文件导入并解析出行', res.ok && r.rawCount === 1 && r.duplicate === false, { status: res.status, r });
+    const st = await (await fetch(`http://localhost:${PORT6}/api/state`)).json();
+    ok('导入结果落在 state.imports（与桌面壳同一份）',
+      st.imports.length === 1 && st.transactions.some(t => t.counterparty === 'HTTP 导入商户'),
+      { imports: st.imports, n: st.transactions.length });
+    const again = await (await post(fs.readFileSync(SRC))).json();
+    ok('同内容再导一次判定为重复', again.duplicate === true, again);
+    const badName = await fetch(`http://localhost:${PORT6}/api/imports?name=${encodeURIComponent('账单.heic')}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: fs.readFileSync(SRC),
+    });
+    ok('不支持的格式明确报错', badName.status === 400, badName.status);
+    ok('导入来源文件一字未动', fs.readFileSync(SRC).equals(before));
+    ok('服务端没把任何账本文件写回来源目录', fs.readdirSync(tmp).sort().join(',') === 'data,来源账单.csv', fs.readdirSync(tmp));
+  } finally {
+    srv.kill();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+console.log(fails.length ? `账本安全回归失败 ${fails.length} 项：\n  ${fails.join('\n  ')}` : `账本安全回归通过：${pass} 项检查——读坏只读、写失败必报、并发写串行、损坏账本原文未被覆盖、单文件导入与重扫隔离、Express 单文件导入不回写来源。`);
 process.exit(fails.length ? 1 : 0);

@@ -5,44 +5,65 @@
 // 保存对话框选中的文件路径同样由 dialog 插件即时授予（每次保存都经过用户手势，不需要重授）。
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { readDir, readFile, writeTextFile, readTextFile, exists, mkdir, rename, stat } from '@tauri-apps/plugin-fs';
+import { readDir, readFile, writeTextFile, readTextFile, exists, mkdir, rename, stat, remove } from '@tauri-apps/plugin-fs';
 import { appDataDir, join, basename } from '@tauri-apps/api/path';
 import { VENDOR } from '../../core/vendor-assets.js';
 import { setUnrarWasm, setCMapUrl, IMPORT_EXTS, MAX_FILE_SIZE } from '../../core/scan.js';
 import { installOcrEngine } from './host-ocr.js';
 import { walkFiles as walk } from '../../core/walk.js';
+import { createFileLedger } from '../../core/ledger.js';
 
 // dialog 插件的移动端 open 不支持目录，iPad 桌面 UA 用触点数补判。
 const IS_MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 const caps = {
-  folderWatch: false,  // 还没接原生目录事件，变化靠用户点「重新扫描」
   folderPick: !IS_MOBILE,
   folderImport: !IS_MOBILE,
   typedPath: !IS_MOBILE,
   filePick: true,
   nativeFilePick: true,
-  multiImport: true,
-  shareIntake: false,
   nativeSave: true,    // 原生保存对话框（见 saveFile）：导出与快照由用户选落点，不再默默落到下载目录
                        // Android 同样成立：SAF 建文档返回的 content:// URI 由 plugin-fs 直接写，不经 scope 校验
   typedPathNeedsDialog: !IS_MOBILE,  // 手敲路径没有 scope，只能作为对话框预填值由用户确认
-  ocr: true,           // 引擎脚本懒加载（host-ocr.js），vendor 静态资源随包，手机/桌面同源可用
 };
 
 const url = rel => new URL(rel, location.href).href;
 
-// 快照内联的前端源码原文，键名与 renderSnapshot 请求的资源名逐字一致
+// 快照内联要用的三份前端源码原文，键名与 renderSnapshot 请求的资源名逐字一致。
+// 三条来源必须都返回「字符串」：`?raw` 静态导入给的是模块命名空间（文本在 .default），
+// fetch 给的就是字符串。以前这里把三种取法都写成 `(await raw[name]()).default`，
+// 于是 app.js 那一条（fetch 返回字符串，串上没有 .default）拿到 undefined，
+// 快照拼接到内联 app.js 时就抛 `Cannot read properties of undefined (reading 'replace')`——
+// 桌面壳导出 .html 一直失败、浏览器/Express 端却正常，差别就在这里。
+// app.js 必须走 fetch，不能用 `?raw` 静态导入：它自己就是打包产物，
+// 把 app.js 打进 app.js 会让每一轮构建都把上一轮的产物再复制一遍（实测涨到 328MB 后构建直接崩）。
 const RAW = {
-  'index.html': () => import('../../public/index.html?raw'),
-  'styles.css': () => import('../../public/styles.css?raw'),
-  'app.js': () => import('../../public/app.js?raw'),
+  'index.html': async () => (await import('../../public/index.html?raw')).default,
+  'styles.css': async () => (await import('../../public/styles.css?raw')).default,
+  'app.js': async () => {
+    const r = await fetch(url('app.js'), { cache: 'no-store' });
+    if (!r.ok) throw new Error(`读取 app.js 失败：${r.status}`);
+    return r.text();
+  },
 };
 
 // Tauri 的 IPC 失败时 reject 的是字符串而不是 Error，直接取 e.message 会得到 undefined，
 // 而 undefined 的键在整包 JSON 落盘时被 JSON.stringify 丢掉，错误就查无对证了
 const msg = e => String((e && e.message) || e || '未知错误');
+
+// 账本落盘（core/ledger.js 的增量格式）要的七件事，用插件文件系统实现——与 Node 端同名同参，
+// 格式与原子性规则因此只有一份（两边各写一遍就等于允许同一本账在两端落成不同样子）
+const ledgerIo = {
+  readText: async p => ((await exists(p)) ? readTextFile(p) : null),
+  writeText: (p, t) => writeTextFile(p, t),
+  rename: (from, to) => rename(from, to),
+  exists: p => exists(p),
+  // 清不掉的大对象只是多占磁盘（见 core/ledger.js 的 gc）：这里不把删除失败往上报
+  remove: async p => { try { await remove(p); } catch { /* 已经不在了，或本端不允许删除 */ } },
+  list: async d => ((await exists(d)) ? (await readDir(d)).map(e => e.name) : []),
+  mkdir: d => mkdir(d, { recursive: true }),
+};
 
 export async function tauriHost() {
   const dir = await appDataDir();
@@ -60,35 +81,18 @@ export async function tauriHost() {
   } catch { /* 没有 unrar 资源时 .rar 压缩包跳过，其它格式不受影响 */ }
   installOcrEngine();
 
+  // 账本真实路径随 caps 一起交出去：界面上要告诉用户数据存在哪，而不是写一句假的
+  // （增量落盘后 state.json 仍是账本的入口文件——提交文件，大对象在旁边的 ledger/ 目录里）
+  const ledger = createFileLedger({ dir, io: ledgerIo });
   return {
-    // 账本真实路径随 caps 一起交出去：界面上要告诉用户数据存在哪，而不是写一句假的
     caps: { ...caps, stateFile },
-    // 整包 JSON：内核给什么就存什么，宿主不理解内容。
+    // 账本：提交文件（KB 级元数据 + 大对象指纹）+ ledger/<指纹>.json（扫描行、单文件导入的行）。
+    // 一次改动只写它真正改了的那部分；提交文件用「临时文件 + 改名」一次换掉，中途崩掉不留半本账。
     // 只有账本确实不存在才返回 null（首次启动）；读坏/解析不了要抛回内核转只读，
-    // 按空账本跑下去会在第一次写入时覆盖掉用户的真实数据。
+    // 按空账本跑下去会在第一次写入时覆盖掉用户的真实数据。老账本由 core/ledger.js 自动备份后迁移。
     persist: {
-      load: async () => {
-        if (!(await exists(stateFile))) return null;
-        let text;
-        try {
-          text = await readTextFile(stateFile);
-        } catch (e) {
-          throw new Error(`账本读取失败（${stateFile}）：${msg(e)}`);
-        }
-        try {
-          return JSON.parse(text);
-        } catch (e) {
-          throw new Error(`账本不是合法 JSON（${stateFile}）：${e.message}`);
-        }
-      },
-      save: async s => {
-        await mkdir(dir, { recursive: true });
-        // 先写临时文件再同目录改名覆盖：直接写目标文件时中途崩溃（强杀、断电）会留下半截 JSON，
-        // 下次启动就只能进只读模式——保护了数据但账本等于作废了
-        const tmpFile = await join(dir, 'state.json.tmp');
-        await writeTextFile(tmpFile, JSON.stringify(s));
-        await rename(tmpFile, stateFile);
-      },
+      load: () => ledger.load(),
+      save: s => ledger.save(s),
     },
     // 界面偏好独立落盘：同一条「临时文件 + 改名覆盖」规则，但容错口径不同——
     // 读坏了内核回落到账本里的备份副本，不进只读模式
@@ -168,9 +172,11 @@ export async function tauriHost() {
     // 不能按 URL fetch：dev 下 vite 把 styles.css 编译成热更模块、app.js 重写 import，
     // 拼进快照的 <style> 里就是一段 JS，样式全丢；?raw 在 dev 与打包后都是逐字原文，
     // 与 Node 壳（hosts/node.js 读 public/）产出的快照一致，快照里也不会把整个 bundle 塞进去。
+    // 快照资源：三条源码（见上面的 RAW）与 /vendor 下的图表库一律以文本形式交出，
+    // 形状只有一种——渲染端不必猜「这次拿到的是字符串还是模块命名空间」
     async assets(name) {
       const raw = RAW[name];
-      if (raw) return (await raw()).default;
+      if (raw) return raw();
       const res = await fetch(VENDOR[name] ? url(`/vendor/${name}`) : url(`./${name}`));
       if (!res.ok) throw new Error(`资源读取失败：${name}`);
       return res.text();

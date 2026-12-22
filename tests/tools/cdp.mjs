@@ -1,10 +1,19 @@
 // Minimal CDP driver for headless UI verification (dev tool only, not part of npm test).
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 
-const CHROME = '<PROGRAMFILES>/Google/Chrome/Application/chrome.exe';
+// Chrome 可执行文件：CI/其他机器用 PF_CHROME 指定，本机按各平台常见位置找
+const CHROME = process.env.PF_CHROME || [
+  '<PROGRAMFILES>/Google/Chrome/Application/chrome.exe',
+  '<PROGRAMFILES_X86>/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium-browser',
+  '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].find(p => existsSync(p)) || '<PROGRAMFILES>/Google/Chrome/Application/chrome.exe';
 const PORT = 9333;
 
 const pick = list => list?.find(t => t.type === 'page' && t.webSocketDebuggerUrl)

@@ -17,6 +17,52 @@ export const TIERS = [
   { id: 'phone',    label: '手机竖',     w: 390,  h: 844,  cols: 1, narrow: true },
 ];
 
+// 档位边界 × 真机：判据是视口宽高比（innerWidth / innerHeight），不是屏幕比例——
+// iPad Safari 横屏时工具栏吃掉一百多 px 高度：iPad Pro 11 的屏幕是 1.43，视口只剩 1.56。
+// 下表每一行都是一个真实机型的视口（拿得到的内核视口尺寸，浏览器工具条/地址栏已扣掉），
+// 期望值写死在右侧，判据一改就必须回来对这张表——不然「哪一档装谁」全是猜的。
+// ar = w / h；边界：1.5 以上 PC 横、1.5~1.25 平板横、1.25~0.83 正方形、0.83~0.667 平板竖、再窄手机竖；
+// 另加两条护栏：短边 < 520 一律手机竖（横过来的手机比值 2.16），PC 横要求 w ≥ 1280（iPad Air 横屏 1.57）。
+// 0.83 这条分界是为了 iPad 9.7 竖（0.81）与 iPad 10.2 竖（0.80）：按老的 0.8 判，这两台会落进正方形。
+export const BOUNDARIES = [
+  // ---- 横屏侧：谁才是 PC 横 ----
+  { w: 1920, h: 955,  want: 'pc',       why: '16:9 笔电 1920×1080（ar 2.01）' },
+  { w: 1366, h: 640,  want: 'pc',       why: '1366×768 笔电（ar 2.13）' },
+  { w: 1440, h: 790,  want: 'pc',       why: 'MacBook Air 13 16:10（ar 1.82）' },
+  { w: 1536, h: 860,  want: 'pc',       why: '3:2 笔电 Surface（ar 1.79）' },
+  { w: 1500, h: 1000, want: 'pc',       why: '正好 3:2 且 w≥1280（ar 1.5，边界含在本档）' },
+  { w: 1279, h: 853,  want: 'tablet-l', why: '正好 3:2 但 w<1280（宽度护栏）' },
+  { w: 1180, h: 750,  want: 'tablet-l', why: 'iPad Air 10.9 横（ar 1.57，屏 1.44）' },
+  { w: 1194, h: 764,  want: 'tablet-l', why: 'iPad Pro 11 横（ar 1.56）' },
+  { w: 1133, h: 674,  want: 'tablet-l', why: 'iPad mini 6 横（ar 1.68）' },
+  { w: 1366, h: 954,  want: 'tablet-l', why: 'iPad Pro 12.9 横（ar 1.43）' },
+  { w: 1024, h: 698,  want: 'tablet-l', why: 'iPad 9.7 横（ar 1.47）' },
+  { w: 1260, h: 1000, want: 'tablet-l', why: '5:4 再宽一点（ar 1.26，刚过正方形上界）' },
+  { w: 1250, h: 1000, want: 'square',   why: '正好 5:4（ar 1.25，边界含在正方形）' },
+  // ---- 正方形一带 ----
+  { w: 1000, h: 1000, want: 'square',   why: '1:1 窗口' },
+  { w: 900,  h: 1000, want: 'square',   why: 'ar 0.90（正方形一侧）' },
+  { w: 830,  h: 1000, want: 'square',   why: '正好 0.83（边界含在正方形）' },
+  // ---- 平板竖 → 手机竖 ----
+  { w: 829,  h: 1000, want: 'tablet-p', why: 'ar 0.829（刚过 0.83 之下，进平板竖）' },
+  { w: 884,  h: 1104, want: 'tablet-p', why: 'Pixel Fold 内屏（ar 0.80）' },
+  { w: 810,  h: 1080, want: 'tablet-p', why: 'iPad 10.2 竖（ar 0.80，原落正方形）' },
+  { w: 768,  h: 946,  want: 'tablet-p', why: 'iPad 9.7 竖（ar 0.81，原落正方形）' },
+  { w: 1000, h: 1250, want: 'tablet-p', why: '5:4 竖过来的窗口（ar 0.80）' },
+  { w: 1024, h: 1296, want: 'tablet-p', why: 'iPad Pro 12.9 竖（ar 0.79）' },
+  { w: 820,  h: 1110, want: 'tablet-p', why: 'iPad Air 10.9 竖（ar 0.74）' },
+  { w: 834,  h: 1124, want: 'tablet-p', why: 'iPad Pro 11 竖（ar 0.74）' },
+  { w: 744,  h: 1063, want: 'tablet-p', why: 'iPad mini 6 竖（ar 0.70）' },
+  { w: 800,  h: 1200, want: 'tablet-p', why: '正好 2:3（ar 0.667，边界含在平板竖）' },
+  { w: 780,  h: 1180, want: 'phone',    why: '比 2:3 更窄（ar 0.66）' },
+  { w: 430,  h: 932,  want: 'phone',    why: 'iPhone 15 Pro Max 竖（ar 0.46，短边护栏）' },
+  { w: 390,  h: 844,  want: 'phone',    why: 'iPhone 15 竖（ar 0.46）' },
+  { w: 412,  h: 915,  want: 'phone',    why: '安卓 Pixel 竖（ar 0.45）' },
+  { w: 844,  h: 390,  want: 'phone',    why: 'iPhone 15 横（ar 2.16，短边 390 判手机，不是平板横）' },
+  { w: 932,  h: 430,  want: 'phone',    why: 'iPhone 15 Pro Max 横（ar 2.17，同上）' },
+  { w: 915,  h: 412,  want: 'phone',    why: '安卓 Pixel 横（ar 2.22，同上）' },
+];
+
 // 显示大小三档：这里只写顺序，不写乘数。
 // 1.14 / 1.3 只该存在 CSS 里一份——测试里再抄一遍，改一处忘一处就验不出「档位没生效」，
 // 所以断言只要求「量出来的乘数严格递增、最小档就是 1」。

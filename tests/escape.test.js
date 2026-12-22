@@ -89,7 +89,12 @@ function cellsOf(csv, col) {
   const html = await renderSnapshot(host.assets, store.snapshotData({ theme: 'light' }));
   ok('快照里没有裸的 </script> 截断', !/<\/script><img/i.test(html));
   ok('payload 转成 JS 安全的 <\\/script', html.includes('<\\/script><img'));
-  ok('数据块仍只有一个 __SNAPSHOT__ 赋值', (html.match(/window\.__SNAPSHOT__=/g) || []).length === 1);
+  // 应用脚本现在是打包产物，里面也含有 '__SNAPSHOT__' 这段文字（快照渲染函数自己的模板），
+  // 所以这里数的是「数据赋值」这一种写法：window.__SNAPSHOT__={…}
+  ok('数据块仍只有一个 __SNAPSHOT__ 赋值', (html.match(/window\.__SNAPSHOT__=\{/g) || []).length === 1);
+  ok('快照标题带时间戳（不再沿用页面标题）',
+    /<title>个人记账财报看板 · 快照 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}<\/title>/.test(html),
+    (html.match(/<title>[\s\S]*?<\/title>/) || [''])[0]);
   ok('app.js 原文完整内联', html.includes('function esc(s)'));
 }
 

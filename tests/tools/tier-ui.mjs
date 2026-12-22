@@ -13,7 +13,7 @@ import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
 import { launch } from './cdp.mjs';
-import { TIERS, SCALES, probe, tableProbe, probeLayout, cacheKeys, setViewport, setScale } from './layout-probe.mjs';
+import { TIERS, BOUNDARIES, SCALES, probe, tableProbe, probeLayout, cacheKeys, setViewport, setScale } from './layout-probe.mjs';
 
 const ROOT = path.join(import.meta.dirname, '..', '..');
 const PORT = 8334;
@@ -239,6 +239,21 @@ try {
     check(`设备像素比覆盖生效：${c.w}×${c.h}@${c.d}`, Math.abs(got.dpr - c.d) < 0.01, got);
   }
 
+  // ---------- 1c) 档位边界：每一条都对着一个真机视口（见 layout-probe.mjs 的 BOUNDARIES） ----------
+  // 五档必须闭合、无缝隙、无重叠：这张表里既有正好落在 1.5 / 1.25 / 0.83 / 0.667 上的点，
+  // 也有 iPad 各型号横竖、笔电、手机横竖这些真实视口，判据一偏就直接红
+  for (const c of BOUNDARIES) {
+    await setViewport(b, c.w, c.h);
+    const got = await b.eval(() => ({
+      tier: document.documentElement.dataset.tier,
+      iw: innerWidth, ih: innerHeight,
+    }));
+    check(`档位边界：${c.w}×${c.h} → ${c.want}（${c.why}）`, got.tier === c.want, got);
+    // 覆盖没生效的话这一条就是在验一个浏览器根本没给的视口，结论不作数
+    check(`边界视口覆盖生效：${c.w}×${c.h}`,
+      Math.abs(got.iw - c.w) <= 1 && Math.abs(got.ih - c.h) <= 1, got);
+  }
+
   // ---------- 7) 窄档：强制占整行、另两档变灰且写不进去、偏好不被改写 ----------
   await setViewport(b, 1600, 1000);
   await b.eval(() => {
@@ -341,8 +356,8 @@ try {
     rowRule.gap === rowRule.hi.tableH - rowRule.lo.tableH && rowRule.hi.below === rowRule.lo.below,
     rowRule);
 
-  // 清理：临时目录只剩账本与偏好文件
-  const leftovers = fs.readdirSync(tmp).filter(f => f !== 'state.json' && f !== 'ui.json');
+  // 清理：临时目录只剩账本（提交文件 state.json + ledger/ 里的大对象）与偏好文件
+  const leftovers = fs.readdirSync(tmp).filter(f => !['state.json', 'ui.json', 'ledger'].includes(f));
   check('临时数据目录只剩账本与偏好文件', leftovers.length === 0, leftovers);
 } catch (e) {
   fail.push('异常：' + e.message);

@@ -1,17 +1,23 @@
 {
   "name": "personal-finance-dashboard",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "description": "个人记账财报看板（桌面应用）：多文件夹摄取、语义去重合并、手动记账、可自定义看板",
   "type": "module",
   "scripts": {
     "start": "node server/index.js",
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "node scripts/build-app.mjs && vite",
+    "build:web": "node scripts/build-app.mjs",
+    "build": "node scripts/build-app.mjs && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "node tests/contract.test.js && node tests/kernels.test.js && node tests/formats.test.js && node tests/ocr.test.js && node tests/image.test.js && node tests/walk.test.js && node tests/ledger.test.js && node tests/review.test.js && node tests/escape.test.js && node tests/ui-separate.test.js && node tests/packaging.test.js",
-    "test:ui": "node tests/tools/verify.mjs && node tests/tools/sensitivity.mjs && node tests/tools/ledger-ui.mjs && node tests/tools/review-ui.mjs && node tests/tools/photo-ui.mjs && node tests/tools/scroll-ui.mjs && node tests/tools/tier-ui.mjs && node tests/tools/popup-style.mjs && node tests/tools/csp.mjs && node tests/tools/local-kernel.mjs && node tests/tools/xss.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint web core hosts public/src server",
+    "format": "prettier --write \"web/**/*.ts\"",
+    "format:check": "prettier --check \"web/**/*.ts\"",
+    "check": "npm run build:web && npm run typecheck && npm run lint",
+    "test": "node tests/contract.test.js && node tests/kernels.test.js && node tests/formats.test.js && node tests/ocr.test.js && node tests/image.test.js && node tests/walk.test.js && node tests/ledger.test.js && node tests/ledger-incremental.test.js && node tests/review.test.js && node tests/imports.test.js && node tests/snapshot.test.js && node tests/themes.test.js && node tests/caps.test.js && node tests/escape.test.js && node tests/ui-separate.test.js && node tests/packaging.test.js",
+    "test:ui": "node tests/tools/verify.mjs && node tests/tools/snapshot-html.mjs && node tests/tools/sensitivity.mjs && node tests/tools/ledger-ui.mjs && node tests/tools/review-ui.mjs && node tests/tools/photo-ui.mjs && node tests/tools/scroll-ui.mjs && node tests/tools/tier-ui.mjs && node tests/tools/popup-style.mjs && node tests/tools/redraw-count.mjs && node tests/tools/csp.mjs && node tests/tools/local-kernel.mjs && node tests/tools/xss.mjs",
     "test:android": "node tests/tools/android-ui.mjs",
     "preview:android": "node tests/tools/preview.mjs android",
     "preview:pc": "node tests/tools/preview.mjs pc",
@@ -37,11 +43,16 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@pdf-lib/fontkit": "^1.1.1",
     "@tauri-apps/cli": "^2.12.4",
     "adm-zip": "^0.5.10",
+    "eslint": "^10.17.0",
     "iconv-lite": "^0.6.3",
     "pdf-lib": "^1.17.1",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0",
     "vite": "^8.3.5"
   }
 }

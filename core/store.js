@@ -5,6 +5,7 @@ import { hashHex, hashBytes, randHex } from './hash.js';
 import { dedupMerge } from './dedup.js';
 import { parseDate } from './normalize.js';
 import { scanFolders, scanFiles, IMPORT_EXTS, MAX_FILE_SIZE } from './scan.js';
+import { THEME_IDS } from './themes.js';
 
 const STANDARD_FIELDS = [
   ['txid', '交易号'], ['day', '日期'], ['date', '精确时间'], ['amount', '金额'], ['direction', '收支方向'],
@@ -15,8 +16,8 @@ const BATCH_TEXT = new Set(['category', 'counterparty', 'account', 'description'
 const BATCH_LABEL = Object.fromEntries(STANDARD_FIELDS);
 const DIR_LABEL = { expense: '支出', income: '收入', neutral: '不计收支' };
 
-// 主题名与前端的下拉选项一一对应：账本里存不认识的 theme 就是脏数据，按 light 读
-const THEME_NAMES = ['light', 'dark', 'neon', 'stock', 'fresh', 'menu', 'flat', 'blackgold', 'whitegold'];
+// 合法主题名来自 core/themes.js 那张注册表（前端的下拉与图表配色也读同一份）：
+// 账本里存不认识的 theme 就是脏数据，按 light 读
 // 显示大小三档（小 / 中 / 大）同样与前端下拉一一对应。
 // 没存过时保持 null——它不等于「小」，而是「用户还没选」，前端要据此按宿主挑默认（PC 小、手机中）
 const UI_SCALES = ['sm', 'md', 'lg'];
@@ -42,7 +43,7 @@ function normalizeUi(u) {
     && u.layout.every(p => p && typeof p === 'object' && !Array.isArray(p))
     ? u.layout
     : null;
-  return { layout, theme: THEME_NAMES.includes(u.theme) ? u.theme : 'light', scale: UI_SCALES.includes(u.scale) ? u.scale : null };
+  return { layout, theme: THEME_IDS.includes(u.theme) ? u.theme : 'light', scale: UI_SCALES.includes(u.scale) ? u.scale : null };
 }
 
 // 兼容旧版结构（transactions → scanned），并保证每个键都存在且类型正确。
@@ -57,6 +58,8 @@ function normalizeState(s) {
     hidden: s.hidden || [],
     rawCount: s.rawCount || 0,
     files: s.files || 0,
+    // 每份被解析文件的字节指纹：只有新账本有（老账本为空数组，回落到 files 计数）
+    fileKeys: Array.isArray(s.fileKeys) ? s.fileKeys : [],
     errors: s.errors || [],
     scannedAt: s.scannedAt || null,
     rules: s.rules && typeof s.rules === 'object'
@@ -208,7 +211,7 @@ export async function createStore({ persist, persistUi } = {}) {
       state.ui.layout = p.layout;
     }
     if (p.theme !== undefined) {
-      if (!THEME_NAMES.includes(p.theme)) throw fail(400, '主题无效');
+      if (!THEME_IDS.includes(p.theme)) throw fail(400, '主题无效');
       state.ui.theme = p.theme;
     }
     if (p.scale !== undefined) {
@@ -259,14 +262,47 @@ export async function createStore({ persist, persistUi } = {}) {
     });
   }
 
+  // 计数口径：同一份文件既在扫描目录里、又被单独导入时，行与文件都不该各算两遍。
+  // 行按 contentKey（内容寻址：同一份字节从任何入口进来都一样）去重；
+  // 文件按字节指纹去重（扫描记 state.fileKeys，导入记 entry.key / entry.fileKeys）。
+  // 老账本没有 fileKeys，只能退回「扫描计数 + 导入文件数」这个旧口径——不假装精确。
+  function counts() {
+    const rows = new Set();
+    for (const t of state.scanned) rows.add(t.contentKey || t.rawId);
+    for (const i of state.imports) for (const t of i.transactions || []) rows.add(t.contentKey || t.rawId);
+    let files;
+    if (!state.fileKeys.length) {
+      files = state.files + state.imports.reduce((n, i) => n + (i.files || 0), 0);
+    } else {
+      const set = new Set(state.fileKeys);
+      for (const i of state.imports) {
+        const keys = Array.isArray(i.fileKeys) && i.fileKeys.length ? i.fileKeys : [i.key];
+        for (const k of keys) set.add(k);
+      }
+      files = set.size;
+    }
+    return { rawCount: rows.size || state.rawCount, files };
+  }
+
   function info() {
     const view = getView();
+    const n = counts();
     return {
       folders: state.folders,
       transactions: view,
-      rawCount: state.rawCount + state.imports.reduce((n, i) => n + i.transactions.length, 0),
-      files: state.files + state.imports.reduce((n, i) => n + i.files, 0),
+      rawCount: n.rawCount,
+      files: n.files,
       errors: [...state.errors, ...state.imports.flatMap(i => i.errors)],
+      // 单独导入的文件清单：界面据此列出「哪个文件带进来多少行」并支持撤销
+      imports: state.imports.map(i => ({
+        key: i.key,
+        at: i.at || null,
+        files: i.files || 0,
+        rows: (i.transactions || []).length,
+        names: Array.isArray(i.names) && i.names.length
+          ? i.names
+          : [...new Set((i.reports || []).map(r => r.file))].slice(0, 20),
+      })),
       scannedAt: state.scannedAt,
       hiddenCount: state.hidden.length,
       rules: state.rules,
@@ -279,14 +315,42 @@ export async function createStore({ persist, persistUi } = {}) {
     };
   }
 
+  // 扫描期间的逐文件进度（只在扫描这段期间有值，扫完置空）。
+  // 大目录一次要几分钟，界面上只转一个按钮等于让用户猜还活着没有；
+  // 这份进度放在「跑扫描的那个进程」里，界面按固定间隔来问一句（见 web/settings.ts 的轮询）——
+  // Express 与桌面壳共用同一条问法，扫描在前端还是在服务端跑都读得到。
+  let progress = null;
+  function scanProgress() {
+    return progress ? { ...progress } : null;
+  }
+
   // ctx.ocr：{ onProgress, signal }——PDF 视觉通道的逐页进度与取消，直通扫描管线
   async function scan(host, ctx) {
-    const { transactions, files, errors, reports } = await scanFolders(state.folders, host, ctx);
+    const startedAt = Date.now();
+    progress = { phase: 'walk', folder: '', file: '', index: 0, total: 0, startedAt };
+    const withProgress = {
+      ...(ctx || {}),
+      // 目录阶段还没数出总文件数，只报「正在看哪个文件夹」
+      onWalk: ({ folder }) => {
+        progress = { phase: 'walk', folder, file: '', index: 0, total: 0, startedAt };
+      },
+      onFile: ({ file, index, total }) => {
+        progress = { phase: 'parse', folder: '', file, index, total, startedAt };
+      },
+    };
+    let result;
+    try {
+      result = await scanFolders(state.folders, host, withProgress);
+    } finally {
+      progress = null;
+    }
+    const { transactions, files, fileKeys, errors, reports } = result;
     // 保存原始行（含 rawId 与 extra 列），合并只在视图层按当前规则进行，
     // 这样改规则或解去重后无需重新扫描即可生效
     state.scanned = transactions;
     state.rawCount = transactions.length;
     state.files = files;
+    state.fileKeys = fileKeys;
     state.errors = errors;
     state.fileReports = reports;
     state.scannedAt = new Date().toISOString();
@@ -306,11 +370,25 @@ export async function createStore({ persist, persistUi } = {}) {
     if (unit.bytes.length > MAX_FILE_SIZE) throw fail(400, '账单文件不能超过 200 MB');
     const key = hashBytes(unit.bytes, 12);
     if (state.imports.some(i => i.key === key)) return { duplicate: true };
-    const result = await scanFiles([unit], '单文件导入', ctx);
+    // 导入也挂进可轮询的进度通道：Express 端在服务端解析，界面拿不到 ctx.ocr 那套回调，
+    // 只能像扫描一样按间隔来问一句。直连内核的端另有逐页 OCR 进度，两路不冲突（后者更新更细）
+    progress = { phase: 'import', folder: '', file: unit.name, index: 0, total: 1, startedAt: Date.now() };
+    let result;
+    try {
+      result = await scanFiles([unit], '单文件导入', ctx);
+    } finally {
+      progress = null;
+    }
     if (!result.transactions.length && !result.reports.length) {
       throw fail(400, result.errors.map(e => `${e.file}：${e.error}`).join('；') || '未识别到交易记录，请检查账单格式');
     }
-    const entry = { key, ...result };
+    const entry = {
+      key,
+      at: new Date().toISOString(),
+      // 这次导入带进来的文件名：撤销导入时界面要能说清「撤的是哪个文件」
+      names: [...new Set([unit.name, ...result.reports.map(r => r.file)])],
+      ...result,
+    };
     const previousScannedAt = state.scannedAt;
     state.imports.push(entry);
     state.scannedAt = new Date().toISOString();
@@ -321,7 +399,33 @@ export async function createStore({ persist, persistUi } = {}) {
     }
     const view = getView();
     return { files: result.files, rawCount: result.transactions.length, mergedCount: view.length,
-      errors: result.errors, fileReports: reportViews(view), duplicate: false };
+      errors: result.errors, fileReports: reportViews(view), duplicate: false, key };
+  }
+
+  // 撤销一次单文件导入：只丢掉这次导入带进来的原始行与报告。
+  // 扫描结果、手动条目、编辑覆盖层（按组成员集合存）与隐藏状态一律不动：
+  //   · 解去重与复核记录按 rawId 存，只清掉属于这次导入的那些 rawId——不清就会留下永远读不到的键；
+  //   · 编辑覆盖层不主动删：成员少了它自然失效，主动删反而可能误删别的键。
+  async function removeImport(key) {
+    const idx = state.imports.findIndex(i => i.key === key);
+    if (idx < 0) throw fail(404, '未找到这次导入（可能已被移除）');
+    const entry = state.imports[idx];
+    if (loadError) throw fail(500, loadError);
+    const rawIds = new Set((entry.transactions || []).map(t => t.rawId).filter(Boolean));
+    const before = new Set(getView().map(t => t.id));
+    state.imports.splice(idx, 1);
+    state.unmerged = state.unmerged.filter(rid => !rawIds.has(rid));
+    for (const rid of rawIds) delete state.reviews[rid];
+    await save();
+    const after = new Set(getView().map(t => t.id));
+    return {
+      ok: true,
+      rows: rawIds.size,
+      files: entry.files || 0,
+      // 从看板上消失的记录数（合并组少了成员会换 id，也算一种变化）
+      changed: [...before].filter(id => !after.has(id)).length,
+      imports: state.imports.length,
+    };
   }
 
   async function addFolder(p) {
@@ -727,7 +831,7 @@ export async function createStore({ persist, persistUi } = {}) {
 
   return {
     state, info, getView, editKey, customExtraFields, sanitizeEntry,
-    scan, importFile, addFolder, removeFolder, addEntry, updateEntry, removeEntry, parts, editRecord,
+    scan, scanProgress, importFile, removeImport, addFolder, removeFolder, addEntry, updateEntry, removeEntry, parts, editRecord,
     clearHidden, setRules, split, unsplit, clearUnmerged,
     batchEdit, batchHide, setReview, undo, exportCsv, snapshotData,
     ui, setUi,

@@ -41,17 +41,13 @@ async function kvSet(key, value) {
 }
 
 const caps = {
-  folderWatch: false,  // 网页拿不到目录变更事件，靠用户点「重新扫描」
   folderPick: typeof window.showDirectoryPicker === 'function'
     && !(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)),
   get folderImport() { return this.folderPick; },
   typedPath: false,
   filePick: typeof File === 'function',
   nativeFilePick: false,
-  multiImport: true,
-  shareIntake: false,
   nativeSave: false,   // 落盘走下载链接
-  ocr: true,           // 引擎脚本懒加载（host-ocr.js），vendor 静态资源随包
   stateFile: '',       // 浏览器这一端没有文件路径（账本在 IndexedDB 里），界面照实说
 };
 

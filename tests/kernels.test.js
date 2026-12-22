@@ -15,8 +15,15 @@ const ROOT = path.join(import.meta.dirname, '..');
 const PORT = 8411;
 host.install({ setUnrarWasm, setCMapUrl });
 
-// 两边用同一份起始状态（真实账本的只读快照）
-const seed = fs.readFileSync(path.join(ROOT, 'data', 'state.json'), 'utf8');
+// 两边用同一份起始状态（真实账本的只读快照）。
+// folders 换成仓库里真实存在的样本目录：账本里记的路径是上一台机器上的（<工作目录>\samples），
+// 在这台机器上扫描只会报「文件夹不存在」并把扫描结果清空，后面的取 id / 下钻全都会 404——
+// 那样这个等价测试只剩三步，「几十次写操作之后两端是否仍然逐字一致」根本没被验到
+const seed = (() => {
+  const j = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'state.json'), 'utf8'));
+  j.folders = [path.join(ROOT, 'samples', '账单A'), path.join(ROOT, 'samples', '账单B')];
+  return JSON.stringify(j);
+})();
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-kernels-'));
 fs.writeFileSync(path.join(tmp, 'state.json'), seed);
 

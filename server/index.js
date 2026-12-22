@@ -6,7 +6,7 @@ import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import * as host from '../hosts/node.js';
-import { setUnrarWasm, setCMapUrl } from '../core/scan.js';
+import { setUnrarWasm, setCMapUrl, MAX_FILE_SIZE } from '../core/scan.js';
 import { createStore } from '../core/store.js';
 import { renderSnapshot } from '../public/src/kernel.js';
 import { VENDOR, vendorUrl } from '../core/vendor-assets.js';
@@ -17,35 +17,20 @@ host.install({ setUnrarWasm, setCMapUrl });
 const ROOT = path.join(import.meta.dirname, '..');
 // 数据目录可由环境指定：契约与双内核等价测试要用一次性目录，绝不碰用户真实账本
 const DATA_DIR = process.env.PF_DATA_DIR || path.join(ROOT, 'data');
-const STATE_FILE = path.join(DATA_DIR, 'state.json');
 // 界面偏好（看板布局 + 主题）独立成一个小文件：改视图只写它，不再重写整个账本
 const UI_FILE = path.join(DATA_DIR, 'ui.json');
 
-// 整包 JSON 持久化：内核给什么就存什么，宿主不理解内容。
-// 只有「文件不存在」（首次启动）才返回 null；读不到 / 解析不了必须抛回内核，
+/* 账本落盘改成「增量」：提交文件 state.json（KB 级元数据 + 大对象指纹）+ data/ledger/<指纹>.json
+   （扫描行、每次单文件导入的行，内容寻址、只增不改）。一次改动只写它真正改了的那部分：
+   隐藏一笔 / 复核一行只写几 KB，重扫一次才写一次大对象。
+   格式与原子性规则全在 core/ledger.js（浏览器/Tauri 两端共用同一份），这里只提供文件系统能力。
+   老账本（整包 state.json）第一次启动时自动「备份原文 → 拆段 → 换提交文件」，读不出来就停写。 */
+const ledger = host.openLedger(DATA_DIR);
+// 只有「没有账本」（首次启动）才返回 null；读不到 / 解析不了必须抛回内核，
 // 因为按空账本继续跑会在下一次写入时把用户的真实数据整个覆盖掉。
 const persist = {
-  load() {
-    let text;
-    try {
-      text = fs.readFileSync(STATE_FILE, 'utf8');
-    } catch (e) {
-      if (e.code === 'ENOENT') return null;
-      throw new Error(`账本读取失败（${STATE_FILE}）：${e.message}`);
-    }
-    try {
-      return JSON.parse(text);
-    } catch (e) {
-      throw new Error(`账本不是合法 JSON（${STATE_FILE}）：${e.message}`);
-    }
-  },
-  save(s) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    // 先写临时文件再改名覆盖：直接写目标文件时若中途失败（磁盘满、进程被杀），账本就只剩半截 JSON
-    const tmp = `${STATE_FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(s));
-    fs.renameSync(tmp, STATE_FILE);
-  },
+  load: () => ledger.load(),
+  save: s => ledger.save(s),
 };
 
 // 界面偏好持久化：与账本同目录的小文件，同一条「临时文件 + 改名覆盖」规则。
@@ -112,8 +97,30 @@ app.delete('/api/folders', wrap((req, res) => store.removeFolder(String((req.bod
 
 // 扫描失败多为磁盘/权限问题，前端只展示消息文本，用 500 与业务校验区分
 app.post('/api/scan', wrap((req, res) => store.scan(host), 500));
+// 扫描进度：界面在扫描期间按固定间隔来问，得到 { phase, folder, file, index, total } 或 null。
+// 扫描是这条 Express 进程里跑的，进度自然也在这里——前端不必知道扫描跑在哪一端
+app.get('/api/scan/progress', wrap(() => store.scanProgress()));
 
 app.post('/api/transactions', wrap((req, res) => store.addEntry(req.body || {})));
+// 单文件导入：请求体就是文件原始字节（application/octet-stream），文件名走 ?name=。
+// 与桌面壳走同一条内核路径（store.importFile → core/scan.js 的 scanFiles），结果落在 state.imports，
+// 前端随后读 /api/state 就能看到「已单独导入的文件」并可撤销。
+// 原始文件只读：字节从这里往内走，服务端从不回写来源（这一条由「进程里没有任何写源文件的代码」保证，
+// 不是靠运行时判断——上传缓冲与账本都在 data/ 下，来源路径根本没进过这一端）。
+app.post(
+  '/api/imports',
+  express.raw({ type: 'application/octet-stream', limit: MAX_FILE_SIZE + 1024 }),
+  wrap(async (req, res) => {
+    const name = String((req.query && req.query.name) || '').trim();
+    if (!name) throw new Error('缺少文件名');
+    const buf = req.body;
+    if (!buf || !buf.length) throw new Error('账单文件为空');
+    // 复制成独立 Uint8Array：pdf.js 一类依赖会拒收 Node 的 Buffer（共享池视图）
+    return store.importFile({ name, bytes: new Uint8Array(buf) });
+  }, 500),
+);
+// 撤销单文件导入：DELETE /api/imports/:key（key 是导入单元的字节指纹）
+app.delete('/api/imports/:key', wrap((req, res) => store.removeImport(req.params.key)));
 app.put('/api/transactions/:id', wrap((req, res) => store.updateEntry(req.params.id, req.body || {})));
 app.get('/api/transactions/:id/parts', wrap((req, res) => store.parts(req.params.id)));
 app.post('/api/transactions/:id/edit', wrap((req, res) => store.editRecord(req.params.id, req.body || {})));

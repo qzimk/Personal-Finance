@@ -17,14 +17,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { connect } from './cdp.mjs';
 
-// 五档的判据在 public/app.js 的 tierOf()（宽高比 1.2 / 0.85 与宽度 1280 / 600）。
+// 五档的判据在 web/layout.ts 的 tierOf()（宽高比 1.5 / 1.25 / 0.83 / 2:3，外加短边 520 与宽度 1280 两条护栏）。
 // 这里的尺寸是按判据反推出来的，注释里写清落在哪一档，别改了判据却没人回头动这张表。
 const PRESETS = {
   'pc':       { w: 1600, h: 900,  touch: false, label: 'PC横（ar 1.78 · w≥1280）' },
   'tablet-l': { w: 1180, h: 820,  touch: true,  label: '平板横（ar 1.44 · w<1280）' },
   'square':   { w: 1000, h: 1000, touch: false, label: '近似正方形（ar 1.0）' },
-  'tablet-p': { w: 820,  h: 1180, touch: true,  label: '平板竖（ar 0.70 · w≥600）' },
-  'phone':    { w: 412,  h: 915,  touch: true,  label: '手机竖（ar 0.45 · w<600）' },
+  'tablet-p': { w: 820,  h: 1180, touch: true,  label: '平板竖（ar 0.69）' },
+  'phone':    { w: 412,  h: 915,  touch: true,  label: '手机竖（ar 0.45 · 短边<520）' },
   'android':  { w: 412,  h: 915,  touch: true,  label: '手机竖 · 安卓 UA', ua: 'Mozilla/5.0 (Linux; Android 15; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36' },
 };
 const SCALES = { '小': 'sm', '中': 'md', '大': 'lg', sm: 'sm', md: 'md', lg: 'lg', small: 'sm', mid: 'md', large: 'lg' };

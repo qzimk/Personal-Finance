@@ -110,6 +110,18 @@ function ruleKeys(t, rules) {
   return keys;
 }
 
+// 未映射的原始列（extra）与 contentKey 在合并时一并带过来：
+// 丢了它们，明细里就看不到「账单ID / recipe_id」这类原始列，重复导入的「同内容」线索也断在这里。
+// 同名列取更长的那个值（与其它文本列的互补合并同一规则）。
+function mergeExtra(a, b) {
+  const ea = a.extra || {}, eb = b.extra || {};
+  const out = {};
+  for (const k of new Set([...Object.keys(ea), ...Object.keys(eb)])) {
+    out[k] = pickStr(ea[k] == null ? '' : String(ea[k]), eb[k] == null ? '' : String(eb[k]));
+  }
+  return out;
+}
+
 function mergeTwo(a, b) {
   const d = pickDate(a, b);
   const status = pickStr(a.status, b.status);
@@ -125,6 +137,8 @@ function mergeTwo(a, b) {
     account: pickStr(a.account, b.account),
     status,
     txid: a.txid || b.txid,
+    contentKey: a.contentKey || b.contentKey || null,
+    extra: mergeExtra(a, b),
     excluded,
     manual: a.manual || b.manual || false,
     manualId: a.manualId || b.manualId || null,

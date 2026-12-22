@@ -143,51 +143,30 @@ try {
     && toastState.startOp === toastState.kfOp,
     toastState);
 
-  // 4) 自绘下拉：原生 select 的弹层由系统绘制、是直角；这里换成自绘面板，
-  //    必须与右键菜单逐字同一套外观（圆角/边框/阴影/进场动效）
-  await b.eval(`() => {
-    document.body.click();
-    const sel = document.querySelector('#grid .panel .width-select');
-    if (!sel) return false;
-    const r = sel.getBoundingClientRect();
-    const opts = { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + r.height / 2, button: 0, pointerType: 'mouse' };
-    sel.dispatchEvent(new PointerEvent('pointerdown', Object.assign({ pointerId: 1 }, opts)));
-    sel.dispatchEvent(new MouseEvent('mousedown', opts));
-    return true;
-  }`);
-  await wait(400);
-  const withSelect = await b.eval(look);
-  check('下拉弹出了自绘面板', !!withSelect.menu, withSelect);
-  check('下拉面板圆角与右键菜单一致', withSelect.menu.radius === menuOnly.menu.radius, { menu: menuOnly.menu, select: withSelect.menu });
-  check('下拉面板边框与右键菜单一致', withSelect.menu.border === menuOnly.menu.border, { menu: menuOnly.menu, select: withSelect.menu });
-  check('下拉面板阴影与右键菜单一致', withSelect.menu.shadow === menuOnly.menu.shadow, { menu: menuOnly.menu, select: withSelect.menu });
-  check('下拉面板进场动效与右键菜单一致', withSelect.menu.anim === menuOnly.menu.anim, { menu: menuOnly.menu, select: withSelect.menu });
-
-  // 4b) 下拉要真能选中：点面板里的选项 → 原生 select 的值跟着变，change 照常发出
-  const picked = await b.eval(async () => {
-    // 骨架卡（总览/交易明细）宽度锁死，这里挑一张普通卡的下拉
-    const sel = [...document.querySelectorAll('#grid .panel .width-select')].find(s => {
-      const card = s.closest('.panel');
-      return !card.classList.contains('stats-panel') && !card.classList.contains('table-panel');
-    });
+  // 4) 宽度控件：自绘下拉在整改里换成了原生 <select>（系统弹层画不了圆角，也不该再被当成「弹出层」去比外观）。
+  //    这里钉两件事：它确实是原生 select（没人偷偷塞回一个半套样式的自绘面板），
+  //    以及原生 change 这条路仍然把宽度状态改对——自绘面板没了，功能不能跟着没
+  const widthCtl = await b.eval(`() => {
+    const sel = [...document.querySelectorAll('#grid .panel .width-select')]
+      .find(s => !s.closest('.panel').classList.contains('stats-panel') && !s.closest('.panel').classList.contains('table-panel'));
     if (!sel) return { err: 'no select' };
-    const cur = sel.options[sel.selectedIndex].textContent.trim();
-    const r = sel.getBoundingClientRect();
-    const opts = { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + r.height / 2, button: 0, pointerType: 'mouse' };
-    sel.dispatchEvent(new PointerEvent('pointerdown', Object.assign({ pointerId: 1 }, opts)));
-    sel.dispatchEvent(new MouseEvent('mousedown', opts));
-    await new Promise(r2 => setTimeout(r2, 250));
-    const panel = document.querySelector('.row-menu');
-    if (!panel) return { err: 'no panel' };
-    const btn = [...panel.querySelectorAll('button')].find(b => !b.disabled && b.textContent.trim() !== cur);
-    if (!btn) return { err: 'no option' };
-    const label = btn.textContent.trim();
-    btn.click();
-    await new Promise(r2 => setTimeout(r2, 250));
-    const after = sel.options[sel.selectedIndex].textContent.trim();
-    return { cur, label, after, changed: after === label };
-  });
-  check('下拉能真正选中：点选项后原生 select 的值跟着变', picked.changed === true, picked);
+    const before = sel.value;
+    const next = [...sel.options].find(o => o.value !== before && !o.disabled).value;
+    sel.value = next;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    return { tag: sel.tagName, native: sel instanceof HTMLSelectElement, before, next };
+  }`);
+  check('宽度控件是原生 select（不是自绘面板）',
+    widthCtl.native === true && widthCtl.tag === 'SELECT', widthCtl);
+  await wait(900);
+  const widthAfter = await b.eval(`() => {
+    const sel = [...document.querySelectorAll('#grid .panel .width-select')]
+      .find(s => !s.closest('.panel').classList.contains('stats-panel') && !s.closest('.panel').classList.contains('table-panel'));
+    return { value: sel.value, panel: /占整行|尽量宽|收缩/.test(sel.title), menu: !!document.querySelector('.select-panel') };
+  }`);
+  check('原生 select 的 change 仍能把宽度状态改掉',
+    widthAfter.value === widthCtl.next && widthAfter.panel === true, { widthCtl, widthAfter });
+  check('页面里没有残留的自绘下拉面板', widthAfter.menu === false, widthAfter);
 
   // 5) 辅助说明浮层：同一套外观
   await b.eval(`() => {
@@ -215,9 +194,12 @@ try {
   check('说明浮层进场动效与右键菜单一致', withInfo.anim === menuOnly.menu.anim, { menu: menuOnly.menu, info: withInfo });
 
   // 6) 解释性灰字不再占版面：说明正文都收在叹号里
-  //    先收起浮层：说明正文展开时会被搬进浮层（活元素，照常更新），那是设计如此
+  //    先收起浮层：说明正文展开时会被搬进浮层（活元素，照常更新），那是设计如此。
+  //    收的顺序按用户的真实操作来：先点别处收掉右键菜单与说明浮层（Esc 只关最上面那一层，
+  //    菜单还开着的时候按 Esc 关的是菜单，不能指望一次 Esc 把底下几层一起清掉）
   await b.eval(`() => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    document.body.click();
     return true;
   }`);
   await wait(300);
@@ -233,8 +215,91 @@ try {
     !gray.board && !gray.rules && !gray.ops && !gray.parts && !gray.batch && !gray.organize, gray);
   check('叹号入口已就位', gray.dots >= 7, gray);
 
-  // 清理：临时目录只剩账本与偏好文件
-  const leftovers = fs.readdirSync(tmp).filter(f => f !== 'state.json' && f !== 'ui.json');
+  // 7) 层级：右键菜单永远最上层，任何气泡不得压上来
+  //    以前 ECharts 的悬停气泡是卡片里一个 z-index: 9999999 的 div（千万级，卡片不建层叠上下文时
+  //    它就在根上下文里排），说明浮层原来也排在菜单之上（950 > 900）。现在卡片 isolation:isolate
+  //    把气泡封在卡片这一层，说明浮层降到 800。这里不只看数字，还要在「菜单开着」的状态下做命中测试。
+  const layer = await b.eval(`async () => {
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    document.body.click();
+    await new Promise(r => setTimeout(r, 200));
+    const chart = (window.charts || []).find(c => typeof c.dispatchAction === 'function');
+    if (!chart) return { err: '没有 ECharts 图表' };
+    // 先把这张图滚进视口：卡片可能在首屏之外，那样子气泡与菜单都会被挤到视口外，
+    // elementFromPoint 只会返回 null（那不是层级问题，是坐标问题）
+    chart.getDom().scrollIntoView({ block: 'center' });
+    await new Promise(r => setTimeout(r, 300));
+    // showTip 是确定性的：不用赌鼠标正好落在柱子上
+    chart.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 0 });
+    await new Promise(r => setTimeout(r, 300));
+    const panel = chart.getDom().closest('.panel');
+    const tip = [...panel.querySelectorAll('div')].find(d => {
+      const cs = getComputedStyle(d);
+      return cs.position === 'absolute' && parseInt(cs.zIndex, 10) > 1000;
+    });
+    const tipRect = tip ? tip.getBoundingClientRect() : null;
+    // 在气泡中心开右键菜单：两者必然互相压住，谁在上面由命中测试说了算
+    const at = tipRect && tipRect.width
+      ? { x: tipRect.left + tipRect.width / 2, y: tipRect.top + tipRect.height / 2 }
+      : { x: panel.getBoundingClientRect().left + 60, y: panel.getBoundingClientRect().top + 80 };
+    panel.querySelector('.panel-body').dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: at.x, clientY: at.y, button: 2,
+    }));
+    await new Promise(r => setTimeout(r, 250));
+    const menu = document.querySelector('.row-menu');
+    // 说明浮层也打开：它是最容易被误当成「最上层」的那一个
+    const dot = document.querySelector('.toolbar-actions .info-dot');
+    if (dot) dot.click();
+    await new Promise(r => setTimeout(r, 250));
+    const pop = document.querySelector('.info-pop');
+    if (!menu) return { err: '右键菜单没弹出来', tip: !!tip };
+    const mr = menu.getBoundingClientRect();
+    const hit = document.elementFromPoint(mr.left + mr.width / 2, mr.top + mr.height / 2);
+    return {
+      vw: innerWidth, vh: innerHeight,
+      at, rect: { l: Math.round(mr.left), t: Math.round(mr.top), w: Math.round(mr.width), h: Math.round(mr.height) },
+      tipRect: tipRect ? { l: Math.round(tipRect.left), t: Math.round(tipRect.top), w: Math.round(tipRect.width), h: Math.round(tipRect.height) } : null,
+      tipVisible: !!tipRect && tipRect.width > 0,
+      tipZ: tip ? getComputedStyle(tip).zIndex : null,
+      isolation: getComputedStyle(panel).isolation,
+      menuZ: getComputedStyle(menu).zIndex,
+      popZ: pop ? getComputedStyle(pop).zIndex : null,
+      popShown: !!pop && !pop.classList.contains('hidden'),
+      overlap: !!tipRect && !(tipRect.right < mr.left || tipRect.left > mr.right
+        || tipRect.bottom < mr.top || tipRect.top > mr.bottom),
+      hitInMenu: !!hit && !!hit.closest('.row-menu'),
+      hitWhat: hit ? (hit.className || hit.tagName) : null,
+    };
+  }`);
+  check('图表悬停气泡真的弹出来了（否则这一组等于没验）', layer.tipVisible === true, layer);
+  check('图表气泡的 z-index 是千万级（这正是它以前能压过菜单的原因）', Number(layer.tipZ) > 900, layer);
+  check('卡片自成一个层叠上下文：气泡被封在卡片里', layer.isolation === 'isolate', layer);
+  check('说明浮层的层级低于右键菜单', Number(layer.popZ) < Number(layer.menuZ) && layer.popShown === true, layer);
+  check('菜单与气泡确实互相压住（这条断言才有意义）', layer.overlap === true, layer);
+  check('菜单开着时气泡压不上来：命中菜单区域的是菜单本身', layer.hitInMenu === true, layer);
+
+  // 悬停不再弹说明浮层：键鼠与触屏同一个手势（左键单击），少一条只在某种设备上存在的路径
+  const hoverOnly = await b.eval(`async () => {
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    document.body.click();
+    await new Promise(r => setTimeout(r, 200));
+    const dot = document.querySelector('.toolbar-actions .info-dot');
+    const r = dot.getBoundingClientRect();
+    for (const type of ['pointerover', 'pointerenter', 'mouseover']) {
+      dot.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: r.left + 2, clientY: r.top + 2 }));
+      dot.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: r.left + 2, clientY: r.top + 2 }));
+    }
+    await new Promise(r => setTimeout(r, 250));
+    const pop = document.querySelector('.info-pop');
+    return { shown: !!pop && !pop.classList.contains('hidden') };
+  }`);
+  check('悬停（鼠标划过）不再弹说明浮层', hoverOnly.shown === false, hoverOnly);
+  check('说明正文没被悬停搬进浮层（仍在原位）',
+    (await b.eval(() => { const el = document.getElementById('hintBoard'); return !!el && !el.closest('.info-pop'); })) === true);
+  await b.eval(`() => { document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); document.body.click(); return true; }`);
+
+  // 清理：临时目录只剩账本（提交文件 state.json + ledger/ 里的大对象）与偏好文件
+  const leftovers = fs.readdirSync(tmp).filter(f => !['state.json', 'ui.json', 'ledger'].includes(f));
   check('临时数据目录只剩账本与偏好文件', leftovers.length === 0, leftovers);
 } catch (e) {
   fail.push('异常：' + e.message);

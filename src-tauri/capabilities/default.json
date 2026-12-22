@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "主窗口能力：读取用户在目录选择器里授权的账单文件夹，读写应用数据目录下的整包 JSON 账本，以及写入保存对话框里用户选定的导出文件",
+  "description": "主窗口能力：读取用户在目录选择器里授权的账单文件夹，读写应用数据目录下的增量账本（提交文件 + ledger/ 大对象，需要删除权限清理不再被引用的大对象），以及写入保存对话框里用户选定的导出文件",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -15,6 +15,7 @@
     "fs:allow-mkdir",
     "fs:allow-exists",
     "fs:allow-rename",
+    "fs:allow-remove",
     "fs:allow-stat",
     {
       "identifier": "fs:scope",

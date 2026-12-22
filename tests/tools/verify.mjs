@@ -209,7 +209,12 @@ try {
       btn.click();
       const menu = document.querySelector('.row-menu');
       const items = menu ? [...menu.querySelectorAll('button')].map(x=>x.textContent.trim()) : null;
-      res.push({ title, items });
+      // 菜单项的图标：内联 SVG（引用页面里那张 sprite），而不是 ✎ / ✕ / ⊘ / ≡ 这类字符
+      const icons = menu ? [...menu.querySelectorAll('button')].map(x => {
+        const use = x.querySelector('svg.ico use');
+        return use ? (use.getAttribute('href') || '').replace(/^#/, '') : null;
+      }) : null;
+      res.push({ title, items, icons });
       if (menu) menu.remove();
     }
     return res;
@@ -222,6 +227,12 @@ try {
       check(`菜单有编辑:${m.title}`, m.items.some(t => t.includes('编辑')), m.items);
     }
   }
+  // 图标这条要能被证伪：每一项都得挂上一个真存在的 symbol（#i-xxx），文案里不许再带字符符号
+  const spriteIds = await b.eval(`[...document.querySelectorAll('.icon-sprite symbol')].map(s => s.id)`);
+  check('菜单项图标全部是页面 sprite 里的内联 SVG',
+    menus.every(m => (m.icons || []).every(i => !!i && spriteIds.includes(i))), menus.map(m => ({ title: m.title, icons: m.icons })));
+  check('菜单文案不再用 ✎/✕/⊘/≡ 这类字符当图标',
+    menus.every(m => (m.items || []).every(t => !/[✎✕⊘≡⇄⎇↪⊞]/u.test(t))), menus.map(m => m.items));
 
   // ---------- 4) 拖拽 = 插入式排序 ----------
   // 落下之后要先落盘再重画（落盘排在重画前面，用户在这几秒里关窗口才丢不了改动），
@@ -402,8 +413,10 @@ try {
       li.querySelector('.organize-menu').click();
       const menu = document.querySelector('.row-menu');
       const labels = menu ? [...menu.querySelectorAll('button, .menu-item')].map(x => x.textContent.trim()) : [];
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      document.body.click();
+      // 收起菜单要走用户真实的那条路（在别处按下）。不能拿 Esc：Esc 是「关掉最上层的那一层」，
+      // 早先这里按 Esc 会把整理卡片这个弹窗一起关掉，后面的拖拽就量在一张 display:none 的列表上——
+      // 每个格子的 rect 都是 0，落点判据全部失效（表现为「点了有变化、但插到了下一张后面」）
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       return labels;
     };
     const items = () => [...document.querySelectorAll('#organizeList .organize-item')].map(li => ({
@@ -421,8 +434,10 @@ try {
       menu: menuLabels(li),
     }));
     const before = items();
+    const openBeforeDrag = !document.getElementById('organizeModal').classList.contains('hidden');
     const last = [...document.querySelectorAll('#organizeList .organize-item')].pop();
     const second = [...document.querySelectorAll('#organizeList .organize-item')][2];
+    const secondH = Math.round(second.getBoundingClientRect().height);
     const dt = new DataTransfer();
     last.dispatchEvent(new DragEvent('dragstart', {bubbles:true, cancelable:true, dataTransfer:dt}));
     const r = second.getBoundingClientRect();
@@ -434,10 +449,11 @@ try {
     const after = items().map(i => i.title);
     const board = [...document.querySelectorAll('#grid .panel')].map(p => (p.querySelector('.panel-head h3')||{}).textContent.trim());
     closeOrganize();
-    return { before, marker, after, board };
+    return { before, marker, after, board, open: openBeforeDrag, rHeight: secondH };
   })`);
   console.log('ORGANIZE', JSON.stringify(org));
   const orgBefore = org.before.map(i => i.title);
+  check('整理列表拖拽前弹窗还在（拖拽量的是真实几何）', org.open === true && org.rHeight > 6, org);
   check('整理列表：骨架卡片（总览/明细）不可删除', org.before.filter(i => i.skeleton).every(i => !i.menu.some(l => l.includes('删除'))) && org.before.filter(i => i.skeleton).length >= 2, org.before);
   check('整理列表：每张都标了卡片名与视图种类', org.before.every(i => i.title && i.kind), org.before.map(i => ({ title: i.title, kind: i.kind })));
   check('整理列表：每张都显示实测最小宽度', org.before.every(i => /^实测最小宽度 \d+px$/.test(i.mwval || '')), org.before.map(i => ({ title: i.title, skeleton: i.skeleton, mwval: i.mwval })));
@@ -632,22 +648,23 @@ try {
   })`);
   check('没有原生保存时落回下载链接', dl.where === '已下载' && dl.names.length === 1, dl);
 
-  const nat = await b.eval(`(() => {
-    const origKernel = getKernel, origCaps = stateInfo.caps;
+  // 打桩打在哪：public/app.js 现在是打包产物（IIFE），模块之间的引用是静态绑定，
+  // 给 window 上那个名字重新赋值影响不到任何调用点——所以桩必须打在前端真正持有的那个对象上：
+  // getKernel() 是缓存的同一个内核单例，改它的方法才会被 saveFile 看见。
+  const nat = await b.eval(`(async () => {
+    const k = await getKernel();
+    const hadSave = Object.prototype.hasOwnProperty.call(k, 'saveFile');
+    const origSave = k.saveFile, origCaps = stateInfo.caps;
     const calls = [];
     let cancel = false;
     stateInfo.caps = { nativeSave: true };
-    getKernel = async () => ({
-      saveFile: async (name, text) => { calls.push([name, text.length]); return cancel ? null : 'C:/导出/' + name; },
-    });
-    const run = async () => {
-      const saved = await saveFile('a.csv', 'xx', 'text/csv;charset=utf-8');
-      cancel = true;
-      const cancelled = await saveFile('b.csv', 'yyy', 'text/html;charset=utf-8');
-      getKernel = origKernel; stateInfo.caps = origCaps;
-      return { saved, cancelled, calls };
-    };
-    return run();
+    k.saveFile = async (name, text) => { calls.push([name, text.length]); return cancel ? null : 'C:/导出/' + name; };
+    const saved = await saveFile('a.csv', 'xx', 'text/csv;charset=utf-8');
+    cancel = true;
+    const cancelled = await saveFile('b.csv', 'yyy', 'text/html;charset=utf-8');
+    if (hadSave) k.saveFile = origSave; else delete k.saveFile;
+    stateInfo.caps = origCaps;
+    return { saved, cancelled, calls };
   })`);
   check('原生保存报出宿主给的真实路径', nat.saved === '已保存到 C:/导出/a.csv', nat);
   check('对话框里取消不报「已保存」', nat.cancelled === null, nat);
@@ -664,17 +681,18 @@ try {
   check('HTTP 端分享给出带端口的网址',
     !shareHttp.lanHidden && shareHttp.offHidden && /:\d+$/.test(shareHttp.url) && !shareHttp.url.endsWith(':0'), shareHttp);
 
-  const shareLocal = await b.eval(`(() => {
-    const orig = getKernel;
-    getKernel = async () => ({ share: async () => null });
+  // 同上：桩打在真内核单例上——这一端没有监听端口时，share 的答复就是 null
+  const shareLocal = await b.eval(`(async () => {
+    const k = await getKernel();
+    const orig = k.share;
+    k.share = async () => null;
     document.querySelector('#btnShare').click();
-    return new Promise(res => setTimeout(() => {
-      getKernel = orig;
-      res({
-        lanHidden: document.querySelector('#shareLan').classList.contains('hidden'),
-        offHidden: document.querySelector('#shareLanOff').classList.contains('hidden'),
-      });
-    }, 800));
+    await new Promise(r => setTimeout(r, 800));
+    k.share = orig;
+    return {
+      lanHidden: document.querySelector('#shareLan').classList.contains('hidden'),
+      offHidden: document.querySelector('#shareLanOff').classList.contains('hidden'),
+    };
   })`);
   check('这一端没有网址时改说快照那条路', shareLocal.lanHidden && !shareLocal.offHidden, shareLocal);
 
@@ -888,6 +906,43 @@ try {
     return { detachedRows: rows.filter(x => /已解去重/.test(x)).length, multiRows: rows.filter(x => /来源/.test(x)).length };
   });
   check('全部撤销后重新合并（没有已解去重的行）', merged.detachedRows === 0 && merged.multiRows > 0, merged);
+
+  // ---------- 13) 扫描要有逐文件进度：大目录扫描时界面不能只有一个转圈按钮 ----------
+  // 小目录几十毫秒就扫完，进度带闪一下谁都抓不到（那不是没实现，是没东西可看），
+  // 所以这里先造一个 40 个文件的目录：真机上的大目录也长这样
+  const bulkDir = path.join(tmp, 'scan-progress');
+  fs.mkdirSync(bulkDir, { recursive: true });
+  for (let i = 0; i < 40; i++) {
+    fs.writeFileSync(
+      path.join(bulkDir, `p${String(i).padStart(2, '0')}.csv`),
+      `日期,金额,收支,对方,摘要,分类,账户\n2026-01-${String((i % 28) + 1).padStart(2, '0')},${(i + 1).toFixed(2)},支出,进度测试${i},批量,测试,零钱\n`,
+    );
+  }
+  await fetch(`${ORIGIN}/api/folders`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: bulkDir }),
+  });
+  // 只在这条用例里点「重新扫描」，前面的数都取完了，重扫不影响它们
+  const prog = await b.eval(`(async () => {
+    const box = document.getElementById('ocrProgress');
+    const txt = document.getElementById('ocrProgressText');
+    const btn = document.getElementById('btnScan');
+    const seen = [];
+    btn.click();
+    // 按下那一刻进度带就该亮（这一句是同步的，不等任何请求）
+    const immediateText = box.classList.contains('hidden') ? '' : txt.textContent.trim();
+    for (let i = 0; i < 250; i++) {
+      await new Promise(r => setTimeout(r, 80));
+      const t = txt.textContent.trim();
+      if (!box.classList.contains('hidden') && t) seen.push(t);
+      // 扫完的判据是按钮回到常态（finally 里还原按钮与进度带），不是固定等几秒
+      if (/重新扫描/.test(btn.textContent)) break;
+    }
+    return { immediateText, seen: [...new Set(seen)].slice(0, 8), samples: seen.length };
+  })`);
+  console.log('SCAN-PROGRESS', JSON.stringify(prog));
+  check('按下扫描的当下进度带就亮起来', prog.immediateText === '正在查找账单文件…', prog);
+  check('扫描期间进度带给出逐文件进度', prog.seen.some(t => /^扫描中 \d+(\/\d+)? · /.test(t) || /^正在查找账单文件/.test(t)), prog);
+  check('逐文件进度带上了「第几个 / 共几个」', prog.seen.some(t => /^扫描中 \d+\/\d+ · /.test(t)), prog);
 
 } catch (e) {
   console.error('FAILED', e.stack);

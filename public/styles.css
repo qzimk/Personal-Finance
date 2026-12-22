@@ -302,6 +302,11 @@ main { flex: 1; min-width: 0; overflow-y: auto; padding: 18px 22px 40px; }
      比真实可用宽度多出一个滚动条；没有这层 min()，占整行的卡片会把右边距顶掉——
      于是总览左边留 22px、右边只剩 14px，看起来就是「左右留空不一样」。 */
   flex: 0 0 min(var(--mw), 100%); min-width: min(var(--mw), 100%); min-height: var(--mh);
+  /* 自成一个层叠上下文：ECharts 的悬停气泡是卡片里一个 z-index: 9999999 的绝对定位 div，
+     它以前能压过右键菜单（900）与说明浮层（800）——因为 .panel 不建层叠上下文，那个
+     千万级 z-index 是在根上下文里排的。isolation: isolate 把卡片里的东西全封在卡片这一层，
+     气泡再也不可能盖住菜单；卡片之间也不会互相压。 */
+  isolation: isolate;
   transition: border-color .15s;
 }
 .panel.wide { flex: 1 0 min(var(--mw), 100%); }
@@ -437,6 +442,11 @@ table.data th.ops-cell { width: calc(46px * var(--ui-scale)); max-width: calc(46
    右键明细行弹出的那个菜单就是样板：圆角 radius-control、边框 border-strong、
    阴影 shadow、进场 popIn .12s。弹窗与提示条以前各用各的（弹窗 radius-modal + .16s，
    提示条从上方滑入），看着像三样东西。这里全部对齐到样板那一档。 */
+/* 浮层的层级只有这一份约定（从下到上）：
+     卡片内容 < 图表自带气泡（被 .panel 的 isolation 封在卡片里） < 回到顶部按钮 90
+     < 窗口栈 100+ < 说明浮层 .info-pop 800 < 右键/⋯ 菜单 .row-menu 900 < 提示条 #toasts 1000
+   菜单是「用户正在操作的那一层」，任何气泡都不许盖它：说明浮层因此明确排在菜单之下，
+   图表气泡则连卡片都出不去（见 .panel 的 isolation）。 */
 .row-menu {
   position: fixed; z-index: 900; display: flex; flex-direction: column; gap: 2px;
   padding: 5px; min-width: 170px; background: var(--surface); border: 1px solid var(--border-strong);
@@ -445,7 +455,10 @@ table.data th.ops-cell { width: calc(46px * var(--ui-scale)); max-width: calc(46
 .row-menu button {
   text-align: left; border: none; background: transparent; color: var(--text);
   padding: 7px 10px; font-size: var(--text-md); border-radius: var(--radius-chip); cursor: pointer; white-space: nowrap;
+  /* 菜单项图标（内联 SVG）与文字一行对齐：图标列定宽，长短文案的左边缘才齐 */
+  display: flex; align-items: center; gap: 7px;
 }
+.row-menu button .ico { flex: 0 0 auto; margin-right: 0; }
 .row-menu button:hover { background: var(--surface-2); }
 .row-menu button[disabled] { opacity: .45; cursor: default; }
 .row-menu button[disabled]:hover { background: transparent; }
@@ -689,8 +702,9 @@ body.snapshot #editModal, body.snapshot .batch-only, body.snapshot .sel-cell { d
   color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
 }
 .info-dot:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 说明浮层排在右键菜单之下（800 < 900）：菜单开着的时候，任何气泡都不许压上来 */
 .info-pop {
-  position: fixed; z-index: 950; max-width: 340px;
+  position: fixed; z-index: 800; max-width: 340px;
   padding: 10px 12px; background: var(--surface); border: 1px solid var(--border-strong);
   border-radius: var(--radius-control); box-shadow: var(--shadow); animation: popIn .12s ease-out;
   font-size: var(--text-xs); color: var(--text-dim); line-height: var(--leading-relaxed);
@@ -735,3 +749,69 @@ html[data-tier="tablet-p"] .stat-card,
 html[data-tier="phone"] .stat-card { padding: 14px 12px; }
 html[data-tier="tablet-p"] .stat-card .value,
 html[data-tier="phone"] .stat-card .value { font-size: var(--text-xl); white-space: nowrap; }
+
+
+/* ================= 无障碍：键盘焦点必须看得见 =================
+   旧规则把输入框的 outline 关掉、只把边框换个色：键盘用户看不出焦点在哪一格，
+   而在深色/霓虹主题下边框色差更小。这里给所有可聚焦元素补统一的焦点环。 */
+:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent, #4263eb) !important;
+  outline-offset: 2px;
+}
+
+/* 减弱动效：系统里开了「减少动态效果」就不要再做数值滚动与过渡 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ================= 图标 ================= */
+.icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.ico {
+  width: 1em; height: 1em; vertical-align: -0.125em; margin-right: 0.35em;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* ================= 文案档位 ================= */
+.fatal-msg { color: var(--expense); font-weight: 600; }
+.muted-line { opacity: 0.6; }
+.empty-pad { padding: 20px; }
+
+/* ================= 去重规则面板：字段铺成可点的标签 =================
+   原来是 <select multiple>：要按住 Ctrl 才能多选，触屏上根本选不出来。
+   现在每个字段是一枚按钮，点一下切换选中，触屏轻点同样生效。 */
+.rule-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.rule-chip {
+  border: 1px solid var(--line); background: var(--card); color: var(--text);
+  border-radius: 999px; padding: 6px 12px; font-size: 13px; line-height: 1.2;
+  cursor: pointer; min-height: 32px;
+}
+.rule-chip:hover { border-color: var(--accent); }
+.rule-chip.on {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+}
+.rule-chip.on::before { content: '✓ '; font-weight: 700; }
+.rule-note { font-size: 12px; margin-top: 2px; }
+
+/* ================= 明细表：卡片里把长文本收到第二行 =================
+   10 列塞进半屏宽，每列被压到 170px 只能截断。卡片版只留 7 列，
+   摘要 / 账户 / 来源并成相手下面的一行小字，不用横向滚动也看得到。 */
+.data td .row-meta {
+  font-size: 12px; line-height: 1.35; margin-top: 2px;
+  max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.table-panel .table-wrap { overflow-x: auto; }
+.table-panel .data td, .table-panel .data th { white-space: nowrap; }
+
+/* 撤销单文件导入：动作放在该文件那一行里，破坏性按钮用警示色 */
+.import-item [data-revoke] { margin-top: 4px; }

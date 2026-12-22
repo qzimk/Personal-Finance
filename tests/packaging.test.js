@@ -25,7 +25,10 @@ const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 
 // 1) 前端确实靠 HTML5 拖拽排卡片——这条配置是有承重作用的，不是随手加的
 ok('卡片用的是 HTML5 拖拽（draggable + dragstart/drop）',
-  /div\.draggable = true/.test(appJs) && /addEventListener\('dragstart'/.test(appJs) && /addEventListener\('drop'/.test(appJs));
+  // 断言行为而不是引号风格：public/app.js 现在是打包产物，bundler 统一输出双引号
+  /div\.draggable = true/.test(appJs)
+  && /addEventListener\(['"]dragstart['"]/.test(appJs)
+  && /addEventListener\(['"]drop['"]/.test(appJs));
 
 // 2) 每个窗口的 dragDropEnabled 都要显式写 false（缺字段=按 true 读，等于没修）
 ok('打包配置里存在窗口定义', windows.length > 0, windows.length);
@@ -123,7 +126,31 @@ const btnLabel = (indexHtml.match(/id="btnImportFile"[^>]*>([^<]*)/) || [])[1] |
 ok('两个文件入口（按钮与原生对话框）说的是同一句话', dialogTitle === '选择账单文件或照片'
   && btnLabel.startsWith('选择账单文件或照片'), { dialogTitle, btnLabel });
 
+// 8) 应用图标有两棵树，只有一棵真的进 APK——2026-11-01 那次「桌面是新图、手机还是 Tauri 默认图」就是这么来的：
+//    · src-tauri/icons/android/**  入库，是图标的版本源；
+//    · src-tauri/gen/android/app/src/main/res/mipmap-*  不入库（gen/ 整个 ignore），gradle 实际打的是这份。
+//    两棵树谁也不自动跟谁走：`tauri icon` 在有移动工程时把安卓图写进 gen 那侧（icons/android 原地不动），
+//    而 `tauri android init` 建工程时往 gen 里放的是框架默认图，不读 icons/android。
+//    所以换完图标必须两处对齐，判据也只能是逐字节比：不一致的那天，手机上就是上一版图。
+//    gen/ 不存在（没跑过 android init 的机器）就跳过，别把桌面端的测试卡在这儿。
+const genRes = path.join(ROOT, 'src-tauri', 'gen', 'android', 'app', 'src', 'main', 'res');
+if (fs.existsSync(genRes)) {
+  const drift = [];
+  // 两棵树里同名同路径的文件一律逐字节比：mipmap-* 的 PNG、anydpi 的 xml、values 里那个底色，一个都不放过
+  for (const dir of fs.readdirSync(path.join(ROOT, 'src-tauri', 'icons', 'android'))) {
+    for (const name of fs.readdirSync(path.join(ROOT, 'src-tauri', 'icons', 'android', dir))) {
+      const a = path.join(ROOT, 'src-tauri', 'icons', 'android', dir, name);
+      const b = path.join(genRes, dir, name);
+      if (!fs.statSync(a).isFile() || !fs.existsSync(b)) continue;
+      if (!fs.readFileSync(a).equals(fs.readFileSync(b))) drift.push(`${dir}/${name}`);
+    }
+  }
+  ok('安卓真正打进 APK 的图标与 icons/android 逐字节一致', drift.length === 0, drift);
+} else {
+  console.log('（跳过 gen/android 图标比对：这台机器还没跑过 tauri android init）');
+}
+
 console.log(`\n打包配置回归${fails.length ? '失败' : '通过'}：${pass} 项${fails.length ? `，失败 ${fails.length} 项` : ''}。`);
-console.log('装完才生效的坑已钉住：Tauri 接管拖放会让 HTML5 拖拽失效，卡片就拖不动。');
+console.log('装完才生效的坑已钉住：Tauri 接管拖放会让 HTML5 拖拽失效，卡片就拖不动；换图标要连 gen/android 那份 res 一起换。');
 for (const f of fails) console.log('  FAIL ' + f);
 process.exit(fails.length ? 1 : 0);

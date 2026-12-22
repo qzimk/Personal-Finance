@@ -29,7 +29,19 @@ try {
 
   const banner = await b.eval(() => document.querySelector('#scanSummary').textContent);
   check('看板显示账本损坏原因', /账本不是合法 JSON/.test(banner), banner);
-  check('损坏提示用警示色', /var\(--expense\)/.test(await b.eval(() => document.querySelector('#scanSummary').innerHTML)));
+  // 警示色这条按「渲染出来的颜色」验，而不是按源码里有没有 var(--expense)：
+  // 颜色改成走 .fatal-msg 这个类之后，字符串断言既抓得到旧写法也抓不到新写法，等于在验实现细节
+  const warned = await b.eval(() => {
+    const el = document.querySelector('#scanSummary .fatal-msg');
+    if (!el) return null;
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--expense)';
+    document.body.appendChild(probe);
+    const want = getComputedStyle(probe).color;
+    probe.remove();
+    return { got: getComputedStyle(el).color, want, weight: getComputedStyle(el).fontWeight };
+  });
+  check('损坏提示用警示色', !!warned && warned.got === warned.want, warned);
   check('不再伪装成空账本提示', !/尚未导入/.test(banner), banner);
 
   // 账本读坏时界面把写入口整组置灰，并把原因写在能力提示里：

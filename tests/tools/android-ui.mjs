@@ -9,13 +9,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'path';
 import { execFileSync } from 'node:child_process';
-import { resolveDevice, install, startApp, stopApp, clearApp, clearLogcat, forwardWebview, shell, tryShell, sleepSync, screencap, fatalLines, PKG } from './android.mjs';
+import { resolveDevice, install, startApp, stopApp, clearApp, clearLogcat, forwardWebview, shell, tryShell, sleepSync, screencap, fatalLines, PKG, adbPath } from './android.mjs';
 import { connect } from './cdp.mjs';
 import { TIERS, probe, setViewport } from './layout-probe.mjs';
 
 const ROOT = path.join(import.meta.dirname, '..', '..');
 const OUT = path.join(import.meta.dirname, 'out');
-const ADB = process.env.PF_ADB || '<ANDROID_SDK>/platform-tools/adb.exe';
 const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8')).version;
 const seedSrc = path.join(ROOT, 'data', 'state.json');
 const baseBefore = fs.statSync(seedSrc);
@@ -244,7 +243,7 @@ if (fs.existsSync(seedSrc)) {
   const tmpLocal = path.join(os.tmpdir(), 'pf-device-state.json');
   fs.writeFileSync(tmpLocal, JSON.stringify(s));
   b.close();
-  execFileSync(ADB, ['-s', serial, 'push', tmpLocal, '/data/local/tmp/state.json'], { encoding: 'utf8' });
+  execFileSync(adbPath(), ['-s', serial, 'push', tmpLocal, '/data/local/tmp/state.json'], { encoding: 'utf8' });
   shell(serial, 'chmod 644 /data/local/tmp/state.json');
   stopApp(serial);
   shell(serial, `run-as ${PKG} sh -c 'cp /data/local/tmp/state.json ${rel.replace(/[^/]*$/, '')}state.json'`);
@@ -446,7 +445,7 @@ if (!fs.existsSync(scanPdf)) {
   b.close();
   // WebView 的渲染进程就是应用进程，样本必须落在应用自己的数据目录里，SELinux 标签才对得上；
   // 直接给 /data/local/tmp 的路径会被 shell_data_file 挡下——点了文件却什么都不导入，看起来像应用的锅
-  execFileSync(ADB, ['-s', serial, 'push', scanPdf, '/data/local/tmp/scan-sample.pdf'], { encoding: 'utf8' });
+  execFileSync(adbPath(), ['-s', serial, 'push', scanPdf, '/data/local/tmp/scan-sample.pdf'], { encoding: 'utf8' });
   shell(serial, 'chmod 644 /data/local/tmp/scan-sample.pdf');
   shell(serial, `run-as ${PKG} sh -c 'cp /data/local/tmp/scan-sample.pdf scan-sample.pdf'`);
   b = await attach();
@@ -566,7 +565,7 @@ if (!fs.existsSync(exifPhoto)) {
 } else {
   await setViewport(b, 390, 844);
   b.close();
-  execFileSync(ADB, ['-s', serial, 'push', exifPhoto, '/data/local/tmp/bill-photo-exif.jpg'], { encoding: 'utf8' });
+  execFileSync(adbPath(), ['-s', serial, 'push', exifPhoto, '/data/local/tmp/bill-photo-exif.jpg'], { encoding: 'utf8' });
   shell(serial, 'chmod 644 /data/local/tmp/bill-photo-exif.jpg');
   shell(serial, `run-as ${PKG} sh -c 'cp /data/local/tmp/bill-photo-exif.jpg bill-photo-exif.jpg'`);
   b = await attach();
@@ -619,7 +618,7 @@ if (!fs.existsSync(exifPhoto)) {
 b.close();
 shell(serial, 'wm size reset');
 shell(serial, 'wm density reset');
-execFileSync(ADB, ['-s', serial, 'forward', '--remove-all'], { encoding: 'utf8' });
+execFileSync(adbPath(), ['-s', serial, 'forward', '--remove-all'], { encoding: 'utf8' });
 const baseAfter = fs.statSync(seedSrc);
 check('仓库账本基线没被设备套件写坏',
   baseAfter.size === baseBefore.size && baseAfter.mtimeMs === baseBefore.mtimeMs,

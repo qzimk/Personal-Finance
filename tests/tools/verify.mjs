@@ -347,7 +347,7 @@ try {
   await b.eval(`(() => { const c = layout.find(p => p.title === '${CARD}'); c.wmode = 'wide'; saveLayout(); renderAll(); return null; })`);
   await new Promise(r => setTimeout(r, 800));
 
-  await b.screenshot('tests/tools/out/dash.png');
+  await b.screenshot(path.join(import.meta.dirname, 'out', 'dash.png'));
 
   // ---------- 6) 窄视口：卡片不得超出看板容器 ----------
   await b.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -369,7 +369,7 @@ try {
   })`);
   console.log('FIT', JSON.stringify(fit));
   check('窄视口卡片不超出看板容器', fit.bad.length === 0, fit);
-  await b.screenshot('tests/tools/out/dash-narrow.png');
+  await b.screenshot(path.join(import.meta.dirname, 'out', 'dash-narrow.png'));
 
   // ---------- 7) 日历 SVG 自适应 ----------
   await b.send('Emulation.clearDeviceMetricsOverride');

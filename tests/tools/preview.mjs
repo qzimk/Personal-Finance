@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { connect } from './cdp.mjs';
+import { connect, chromePath } from './cdp.mjs';
 
 // 五档的判据在 web/layout.ts 的 tierOf()（宽高比 1.5 / 1.25 / 0.83 / 2:3，外加短边 520 与宽度 1280 两条护栏）。
 // 这里的尺寸是按判据反推出来的，注释里写清落在哪一档，别改了判据却没人回头动这张表。
@@ -58,15 +58,9 @@ if (dprArg && !(dpr > 0)) {
   process.exit(1);
 }
 
-// Chrome 优先，退到 Edge：这台机器上有 Chrome，但预览工具不该假设用户名
-const BIN = [
-  '<PROGRAMFILES>/Google/Chrome/Application/chrome.exe',
-  '<PROGRAMFILES_X86>/Google/Chrome/Application/chrome.exe',
-  `${os.homedir()}/AppData/Local/Google/Chrome/Application/chrome.exe`,
-  '<PROGRAMFILES_X86>/Microsoft/Edge/Application/msedge.exe',
-  '<PROGRAMFILES>/Microsoft/Edge/Application/msedge.exe',
-].find(p => fs.existsSync(p));
-if (!BIN) { console.error('没找到 Chrome / Edge，开不了预览窗口'); process.exit(1); }
+// 浏览器由 cdp.mjs 现场探测（PF_CHROME / ProgramFiles / LOCALAPPDATA 等），这里不再写死盘符
+let BIN;
+try { BIN = chromePath(); } catch (e) { console.error(e.message); process.exit(1); }
 
 const children = [];
 const killAll = () => { for (const c of children) { try { c.kill(); } catch {} } };

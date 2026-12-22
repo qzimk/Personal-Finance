@@ -4,16 +4,27 @@ import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 
-// Chrome 可执行文件：CI/其他机器用 PF_CHROME 指定，本机按各平台常见位置找
-const CHROME = process.env.PF_CHROME || [
-  '<PROGRAMFILES>/Google/Chrome/Application/chrome.exe',
-  '<PROGRAMFILES_X86>/Google/Chrome/Application/chrome.exe',
+// Chrome 可执行文件：PF_CHROME 显式指定，否则用当前机器的环境变量（ProgramFiles / LOCALAPPDATA 等）
+// 现场拼出候选路径再逐个试——不写死盘符，也不假设用户名
+const CHROME_CANDIDATES = [
+  process.env.ProgramW6432, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA,
+].filter(Boolean).flatMap(base => [
+  join(base, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+  join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+]).concat([
   '/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable',
   '/usr/bin/chromium-browser',
   '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].find(p => existsSync(p)) || '<PROGRAMFILES>/Google/Chrome/Application/chrome.exe';
+]);
+
+export function chromePath() {
+  if (process.env.PF_CHROME) return process.env.PF_CHROME;
+  const hit = CHROME_CANDIDATES.find(p => existsSync(p));
+  if (!hit) throw new Error('没找到 Chrome/Edge：用 PF_CHROME=<可执行文件> 指定，或把浏览器装到默认位置');
+  return hit;
+}
 const PORT = 9333;
 
 const pick = list => list?.find(t => t.type === 'page' && t.webSocketDebuggerUrl)
@@ -117,7 +128,7 @@ export async function connect(port = PORT, opts = {}) {
 
 export async function launch(url, opts = {}) {
   const profile = mkdtempSync(join(tmpdir(), 'pf-cdp-'));
-  const proc = spawn(CHROME, [
+  const proc = spawn(chromePath(), [
     '--headless=new',
     `--remote-debugging-port=${PORT}`,
     `--user-data-dir=${profile}`,

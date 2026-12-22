@@ -42,10 +42,10 @@ npm run artifacts                          # 两处产物收拢到 artifacts/<ve
   两处都缺项时它只跳过并说清楚「先打包再收拢」，不拿上一版的产物冒充这一版。
   `artifacts/`、`dist/`、`src-tauri/target|gen`、`tests/tools/out/` 与 `data/` 都在 `.gitignore` 里——
   构建树 14 GB 量级，账本里是账单原文，都不该进版本库。
-- 这台机器上跑安卓打包要显式给四个环境变量（`JAVA_HOME` 不在 shell 环境里，cargo/gradle 找不到 JDK 就报
-  "Java not found in PATH"）：`JAVA_HOME=<JDK>`、
-  `ANDROID_HOME=ANDROID_SDK_ROOT=<ANDROID_SDK>`、
-  `NDK_HOME=$ANDROID_SDK_ROOT/ndk/29.0.13846066`，再把 `$JAVA_HOME/bin` 放进 `PATH`；
+- 跑安卓打包要显式给四个环境变量（`JAVA_HOME` 不在 shell 环境里，cargo/gradle 找不到 JDK 就报
+  "Java not found in PATH"）：`JAVA_HOME=<JDK 目录>`、
+  `ANDROID_HOME=ANDROID_SDK_ROOT=<Android SDK 目录>`、
+  `NDK_HOME=$ANDROID_SDK_ROOT/ndk/<NDK 版本号>`，再把 `$JAVA_HOME/bin` 放进 `PATH`；
   同时要 `unset HTTPS_PROXY HTTP_PROXY ALL_PROXY`，否则 Gradle 会去撞那条已经死掉的 `127.0.0.1:7890`。
 - `npx tauri ios …` 在非 macOS 上连子命令都不注册（Windows 下报 `unrecognized subcommand 'ios'`），
   所以 iOS 的工程生成与构建只能待在 macOS runner 上，见「移动端测试工具」。
@@ -269,10 +269,10 @@ emulator -avd pf-mobile -no-window -no-audio -no-boot-anim -gpu swiftshader_indi
 # 2) 有 debug APK（WebView 的 devtools 套接字只有 debug 构建才开），并收拢一次
 #    一个 export 只放一个「后面还要被 $ 引用」的变量：Git Bash 里同一行的 $X 在赋值生效前就展开，
 #    写成一行会得到 NDK_HOME="/ndk/29.0.13846066"，报的是「Android NDK invalid」而不是「找不到」
-export JAVA_HOME="<JDK>"
-export ANDROID_HOME="<ANDROID_SDK>"
+export JAVA_HOME="<JDK 目录>"
+export ANDROID_HOME="<Android SDK 目录>"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
-export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066" PATH="$JAVA_HOME/bin:$PATH"
+export NDK_HOME="$ANDROID_HOME/ndk/<NDK 版本号>" PATH="$JAVA_HOME/bin:$PATH"
 unset HTTPS_PROXY HTTP_PROXY ALL_PROXY          # ~/.gradle/gradle.properties 里那条 127.0.0.1:7890 代理现在是死的
 npx tauri android build --apk --debug && npm run artifacts
 # 3) 跑（不指定 PF_DEVICE 就自动挑第一台在线设备）

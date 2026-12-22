@@ -7,7 +7,14 @@ import { pathToFileURL } from 'url';
 import { PDFDocument } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 
-const FONT = process.platform === 'win32' ? '<WINDIR>/Fonts/simhei.ttf' : '/System/Library/Fonts/PingFang.ttc';
+// 中文字体按当前系统现场取：Windows 用 %WINDIR%，macOS 用系统字体目录；PF_FONT 可覆盖
+const FONT = process.env.PF_FONT || (process.platform === 'win32'
+  ? path.join(process.env.WINDIR || process.env.SystemRoot || '', 'Fonts', 'simhei.ttf')
+  : '/System/Library/Fonts/PingFang.ttc');
+if (!fs.existsSync(FONT)) {
+  console.error(`找不到中文字体：${FONT}（用 PF_FONT=<字体文件> 指定）`);
+  process.exit(1);
+}
 // 1x1 PNG，铺满整页用来伪造「无文本层的扫描页」
 const DOT_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 

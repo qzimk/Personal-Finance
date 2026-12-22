@@ -41,7 +41,7 @@ async function err(fn) {
   ok('读坏时看板仍能打开', Array.isArray(info.transactions) && info.transactions.length === 0);
   const readOnlyHost = { isDirectory: () => true, walkFiles: async () => ({ files: [], errors: [] }) };
   for (const call of [
-    () => store.addFolder('C:/x'),
+    () => store.addFolder('/x'),
     () => store.addEntry({ date: '2026-01-01', amount: 1, direction: 'expense' }),
     () => store.setRules({ useBuiltin: false, custom: [] }),
     () => store.clearHidden(),
@@ -58,8 +58,8 @@ async function err(fn) {
   const writes = [];
   const store = await createStore({ persist: { load: () => null, save: s => writes.push(s) } });
   ok('无账本时正常启动', store.info().loadError === null, store.info().loadError);
-  await store.addFolder('C:/x');
-  ok('无账本时可正常写入', writes.length === 1 && writes[0].folders[0] === 'C:/x', writes);
+  await store.addFolder('/x');
+  ok('无账本时可正常写入', writes.length === 1 && writes[0].folders[0] === '/x', writes);
 }
 
 /* ---------- 3. 落盘失败：抛回调用方，且不毒害后续写入 ---------- */
@@ -71,12 +71,12 @@ async function err(fn) {
       save: async () => { if (!diskOk) throw new Error('ENOSPC: no space left on device'); },
     },
   });
-  const e1 = await err(() => store.addFolder('C:/full'));
+  const e1 = await err(() => store.addFolder('/full'));
   ok('写失败要报错而不是静默', e1 && e1.status === 500 && e1.message.includes('账本未能写入'), e1 && e1.message);
   ok('写失败的原因带进消息', (e1 && e1.message || '').includes('ENOSPC'), e1 && e1.message);
   diskOk = true;
-  const r = await store.addFolder('C:/ok');
-  ok('写失败后仍可继续写入', r.folders.includes('C:/ok'), r.folders);
+  const r = await store.addFolder('/ok');
+  ok('写失败后仍可继续写入', r.folders.includes('/ok'), r.folders);
 }
 
 /* ---------- 4. 并发写串行化，且最后一次落盘是最新内容 ---------- */
@@ -95,13 +95,13 @@ async function err(fn) {
     },
   });
   await Promise.all([
-    store.addFolder('C:/a'), store.addFolder('C:/b'), store.addFolder('C:/c'),
+    store.addFolder('/a'), store.addFolder('/b'), store.addFolder('/c'),
     store.addEntry({ date: '2026-01-01', amount: 3.5, direction: 'income' }),
     store.setRules({ useBuiltin: false, custom: [] }),
   ]);
   ok('并发写串行（同一次只有一个在写）', maxInflight === 1, { seq, maxInflight });
   ok('每次写请求都落盘', seq.length === 5, seq.length);
-  ok('最后一次落盘包含全部改动', ['C:/a', 'C:/b', 'C:/c'].every(p => last.folders.includes(p))
+  ok('最后一次落盘包含全部改动', ['/a', '/b', '/c'].every(p => last.folders.includes(p))
     && last.manual.length === 1 && last.rules.useBuiltin === false, last && { folders: last.folders, manual: last.manual.length, rules: last.rules });
 }
 

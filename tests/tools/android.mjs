@@ -2,13 +2,36 @@
 // 为什么不用 Appium / UIAutomator：Tauri 的界面全在 WebView 里，原生层只有一个 Activity，
 // 原生驱动拿不到任何看板元素；转发 CDP 之后，tests/tools 里那批断言在无头 Chrome、模拟器、真机上是同一套。
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import os from 'node:os';
 
 export const PKG = 'com.personalfinance.dashboard';
-const ADB = process.env.PF_ADB || '<ANDROID_SDK>/platform-tools/adb.exe';
 
-const adb = (args, opts = {}) => execFileSync(ADB, args, { encoding: 'utf8', maxBuffer: 64 << 20, ...opts })
+// adb 位置按当前机器现场解析：PF_ADB 显式指定 > PATH 里能跑 > 用 ANDROID_HOME/ANDROID_SDK_ROOT
+// 和各平台默认 SDK 目录拼出来。不写死盘符，也不假设用户名
+const ADB_NAME = process.platform === 'win32' ? 'adb.exe' : 'adb';
+export function adbPath() {
+  if (process.env.PF_ADB) return process.env.PF_ADB;
+  try {
+    execFileSync(ADB_NAME, ['version'], { stdio: 'ignore' });
+    return ADB_NAME;
+  } catch { /* PATH 里没有 adb，继续找 SDK 目录 */ }
+  const sdkDirs = [
+    process.env.ANDROID_HOME,
+    process.env.ANDROID_SDK_ROOT,
+    process.platform === 'win32' && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Android', 'Sdk') : '',
+    process.platform === 'darwin' ? join(os.homedir(), 'Library', 'Android', 'sdk') : '',
+    process.platform === 'linux' ? join(os.homedir(), 'Android', 'Sdk') : '',
+  ].filter(Boolean);
+  const hit = sdkDirs.map(d => join(d, 'platform-tools', ADB_NAME)).find(p => existsSync(p));
+  if (!hit) {
+    throw new Error('没找到 adb：把 platform-tools 加进 PATH，或用 PF_ADB=<adb 可执行文件> 指定');
+  }
+  return hit;
+}
+
+const adb = (args, opts = {}) => execFileSync(adbPath(), args, { encoding: 'utf8', maxBuffer: 64 << 20, ...opts })
   .replace(/\r/g, '');
 export const shell = (serial, cmd) => adb(['-s', serial, 'shell', cmd]);
 // adb shell 把「命令本身正常、结果为空」也当失败返回非零（pidof 查不到进程就是这样），
@@ -90,7 +113,7 @@ export function setViewport(serial, w, h) {
 export const resetViewport = serial => { shell(serial, 'wm size reset'); shell(serial, 'wm density reset'); };
 
 export function screencap(serial, out) {
-  const buf = execFileSync(ADB, ['-s', serial, 'exec-out', 'screencap', '-p'],
+  const buf = execFileSync(adbPath(), ['-s', serial, 'exec-out', 'screencap', '-p'],
     { maxBuffer: 64 << 20, encoding: 'buffer' });
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, buf);

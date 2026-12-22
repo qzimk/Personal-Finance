@@ -1,5 +1,6 @@
 // 整理卡片弹窗的目测脚本：列出每张卡片的块、宽度状态下拉与菜单，截图存 out/organize.png
 import { launch } from './cdp.mjs';
+import path from 'node:path';
 const b = await launch('about:blank');
 try {
   await b.goto('http://localhost:8321/');
@@ -116,6 +117,6 @@ try {
   console.log('HEAD', JSON.stringify(head, null, 2));
 
   await new Promise(r => setTimeout(r, 400));
-  await b.screenshot('tests/tools/out/organize.png');
+  await b.screenshot(path.join(import.meta.dirname, 'out', 'organize.png'));
   console.log('ok');
 } catch (e) { console.error('ERR', e.stack); } finally { b.close(); }

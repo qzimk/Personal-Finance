@@ -1,0 +1,42 @@
+name: 发布下载站（GitHub Pages）
+
+# 站点是纯静态的：site/ 里只有 index.html 与 icon.png，没有构建步骤，直接把目录当 Pages 产物上传。
+# site/index.html 由 npm run site 从 artifacts/<版本>/manifest.json 生成（版本、大小、SHA-256 都来自清单），
+# 生成物随源码一起提交，所以这里的部署不需要跑 Node、也不需要构建树——也就不会碰 ci.yml 那三条流水线。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时间只跑一次部署，但不要取消正在进行的发布（取消到一半会留下没部署的版本）
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: 上传 site/ 并部署
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+        with:
+          # 仓库里 Pages 还没打开过：让这一步用 pages: write 权限自己建站点，
+          # 免得发布前还得有人去 Settings → Pages 手点一次
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

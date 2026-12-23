@@ -24,6 +24,8 @@
     "sample": "node samples/make-samples.js",
     "sample:pdf": "node samples/make-pdf-sample.js",
     "artifacts": "node tests/tools/collect-artifacts.mjs",
+    "site": "node scripts/build-site.mjs",
+    "site:check": "node scripts/build-site.mjs --check",
     "test:ios": "node tests/tools/ios-sim-smoke.mjs"
   },
   "dependencies": {

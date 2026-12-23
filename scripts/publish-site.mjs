@@ -32,6 +32,13 @@ if (fs.existsSync(path.join(ROOT, "artifacts", version, "manifest.json"))) {
   console.warn(`没有 artifacts/${version}/manifest.json，跳过一致性比对，直接发布现有 site/index.html`);
 }
 
+// subtree split 只认已提交的内容：工作区改过却没提交，推上去的还是旧页面
+const dirty = gitQuiet("status", "--porcelain", "--", PREFIX).toString().trim();
+if (dirty) {
+  console.error(`site/ 有未提交的改动，先提交再发布（split 只发已提交的内容）：\n${dirty}`);
+  process.exit(1);
+}
+
 // 临时分支可能是上次中断留下的
 try {
   gitQuiet("branch", "-D", TEMP_BRANCH);

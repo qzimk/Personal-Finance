@@ -26,6 +26,7 @@
     "artifacts": "node tests/tools/collect-artifacts.mjs",
     "site": "node scripts/build-site.mjs",
     "site:check": "node scripts/build-site.mjs --check",
+    "site:publish": "node scripts/publish-site.mjs",
     "test:ios": "node tests/tools/ios-sim-smoke.mjs"
   },
   "dependencies": {
